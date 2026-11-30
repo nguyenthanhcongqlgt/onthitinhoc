@@ -778,10 +778,11 @@ class ImportDocxExamView(APIView):
         # Use extracted title, fallback to default if missing
         exam_meta = parsed_data.get('exam_metadata', {})
         custom_title = request.data.get('title', '').strip() or exam_meta.get('title', 'ĐỀ KIỂM TRA HỌC SINH GIỎI MÔN TIN HỌC')
-        duration_minutes = int(request.data.get('duration_minutes') or exam_meta.get('duration_minutes', 50))
         matrix_preset = request.data.get('matrix_preset') or exam_meta.get('matrix_preset', 'HSG_QUAT_LAM')
         default_type = Exam.ExamType.TN_THPT if matrix_preset == 'BGD_2025' else Exam.ExamType.HSG
         exam_type = request.data.get('exam_type') or exam_meta.get('exam_type') or default_type
+        default_duration = 50 if exam_type == Exam.ExamType.TN_THPT else 60
+        duration_minutes = int(request.data.get('duration_minutes') or exam_meta.get('duration_minutes') or default_duration)
         access_type = request.data.get('access_type', Exam.AccessType.PUBLIC)
         access_code = request.data.get('access_code', '')
         # L2: Kiểm tra None thay vì dùng or (giá trị 0 là falsy, bị ghi đè sai)

@@ -48,7 +48,7 @@ import {
 } from 'lucide-react';
 
 export const NINHBINH_HSG_TEMPLATE = `[DE_THI] ĐỀ THI CHỌN HỌC SINH GIỎI TỈNH NINH BÌNH - MÔN TIN HỌC
-[THOI_GIAN] 50
+[THOI_GIAN] 60
 [MA_TRAN] HSG_NINHBINH
 [TONG_DIEM_P1] 12
 [TONG_DIEM_P2] 8
@@ -245,7 +245,7 @@ const AZOTA_SAMPLE_TEMPLATE = NINHBINH_HSG_TEMPLATE;
 const questionsToAzotaText = (
   qList: any[],
   examTitle: string = 'ĐỀ THI KHẢO SÁT TIN HỌC 2025 - THPT QUẤT LÂM',
-  examDuration: number = 50,
+  examDuration: number = 60,
   examMatrix: string = 'HSG_QUAT_LAM',
   part1TotalScore: number = 12,
   part2TotalScore: number = 8
@@ -570,7 +570,7 @@ export const ExamCreator: React.FC = () => {
 
   // Exam Meta & Scoring
   const [title, setTitle] = useState<string>('ĐỀ THI KHẢO SÁT TIN HỌC 2025 - THPT QUẤT LÂM');
-  const [duration, setDuration] = useState<number>(50);
+  const [duration, setDuration] = useState<number>(60);
   const [matrixPreset, setMatrixPreset] = useState<string>('HSG_QUAT_LAM');
   const [part1Total, setPart1Total] = useState<number>(12);
   const [part2Total, setPart2Total] = useState<number>(8);
@@ -768,6 +768,20 @@ export const ExamCreator: React.FC = () => {
     setTimeout(() => setStatusMsg(''), 2500);
   };
 
+  // Sync duration changes back to rawText [THOI_GIAN] without triggering re-parse loop
+  const handleDurationChange = (newDuration: number) => {
+    setDuration(newDuration);
+    if (newDuration >= 1) {
+      isSyncingFromUI.current = true;
+      setRawText((prev) => {
+        if (/\[THOI_GIAN\]\s*\d*/i.test(prev)) {
+          return prev.replace(/\[THOI_GIAN\]\s*\d*/i, `[THOI_GIAN] ${newDuration}`);
+        }
+        return prev;
+      });
+    }
+  };
+
   // Switch Matrix Preset (HSG Ninh Binh vs BGD 2025 vs Linear)
   const handleSwitchMatrixPreset = (newPreset: string) => {
     isSyncingFromUI.current = true;
@@ -776,6 +790,9 @@ export const ExamCreator: React.FC = () => {
     if (newPreset === 'HSG_NINHBINH' || newPreset === 'HSG_QUAT_LAM') {
       const p1Pt = 0.4;
       const p2Pt = 1.6;
+      const nextDuration = 60;
+      setExamType('HSG');
+      setDuration(nextDuration);
       setPart1Total(12);
       setPart2Total(8);
       setQuestions((prev) => {
@@ -783,14 +800,17 @@ export const ExamCreator: React.FC = () => {
           ...q,
           point: q.part_type === 'PART_I' ? p1Pt : p2Pt,
         }));
-        const synced = questionsToAzotaText(updated, title, duration, newPreset, 12, 8);
+        const synced = questionsToAzotaText(updated, title, nextDuration, newPreset, 12, 8);
         setRawText(synced);
         return updated;
       });
-      setStatusMsg('✓ Đã áp dụng Cấu trúc Đề thi HSG Ninh Bình (Thang 20đ: P1=0.4đ/câu • P2=1.6đ/câu)!');
+      setStatusMsg('✓ Đã áp dụng Cấu trúc Đề thi HSG (60 phút • Thang 20đ: P1=0.4đ/câu • P2=1.6đ/câu)!');
     } else if (newPreset === 'BGD_2025') {
       const p1Pt = 0.25;
       const p2Pt = 1.0;
+      const nextDuration = 50;
+      setExamType('TN_THPT');
+      setDuration(nextDuration);
       setPart1Total(6);
       setPart2Total(4);
       setQuestions((prev) => {
@@ -798,11 +818,11 @@ export const ExamCreator: React.FC = () => {
           ...q,
           point: q.part_type === 'PART_I' ? p1Pt : p2Pt,
         }));
-        const synced = questionsToAzotaText(updated, title, duration, newPreset, 6, 4);
+        const synced = questionsToAzotaText(updated, title, nextDuration, newPreset, 6, 4);
         setRawText(synced);
         return updated;
       });
-      setStatusMsg('✓ Đã áp dụng Cấu trúc Đề thi Tốt nghiệp THPT Bộ GD&ĐT (Thang 10đ: P1=0.25đ/câu • P2=1.0đ/câu)!');
+      setStatusMsg('✓ Đã áp dụng Cấu trúc Đề thi Tốt nghiệp THPT Bộ GD&ĐT (50 phút • Thang 10đ: P1=0.25đ/câu • P2=1.0đ/câu)!');
     } else {
       const synced = questionsToAzotaText(questions, title, duration, newPreset, part1Total, part2Total);
       setRawText(synced);
@@ -1631,7 +1651,10 @@ export const ExamCreator: React.FC = () => {
           const examData = await examsApi.getExamDetail(Number(editId));
           if (examData) {
             setTitle(examData.title || '');
-            setDuration(examData.duration_minutes || 50);
+            if (examData.exam_type === 'HSG' || examData.exam_type === 'TN_THPT') {
+              setExamType(examData.exam_type);
+            }
+            setDuration(examData.duration_minutes || (examData.exam_type === 'TN_THPT' ? 50 : 60));
             if (examData.matrix_preset) setMatrixPreset(examData.matrix_preset);
             if (examData.access_type) setAccessType(examData.access_type);
             if (examData.access_code) setAccessCode(examData.access_code);
@@ -1836,13 +1859,15 @@ export const ExamCreator: React.FC = () => {
     setIsSaving(true);
     setErrorMsg('');
 
+    const safeDuration = duration >= 1 ? duration : (examType === 'TN_THPT' ? 50 : 60);
+
     try {
       await examsApi.importDocx({
         action: 'save',
         exam_id: editId ? Number(editId) : undefined,
         title: title,
         exam_type: examType,
-        duration_minutes: duration,
+        duration_minutes: safeDuration,
         matrix_preset: matrixPreset,
         access_type: accessType,
         access_code: accessCode,
@@ -3060,13 +3085,56 @@ export const ExamCreator: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-slate-400 font-semibold mb-1">Thời gian (phút)</label>
-                  <input
-                    type="number"
-                    value={duration}
-                    onChange={(e) => setDuration(Number(e.target.value))}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-white focus:border-blue-500 focus:outline-none"
-                  />
+                  <label className="block text-slate-400 font-semibold mb-1">Thời gian làm bài (phút)</label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={1}
+                      max={300}
+                      value={duration || ''}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === '') {
+                          setDuration(0);
+                          return;
+                        }
+                        const val = parseInt(raw, 10);
+                        if (!isNaN(val) && val >= 0) {
+                          handleDurationChange(val);
+                        }
+                      }}
+                      onBlur={() => {
+                        if (!duration || duration < 1) {
+                          handleDurationChange(examType === 'TN_THPT' ? 50 : 60);
+                        }
+                      }}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-white focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1 mt-1">
+                    <button
+                      type="button"
+                      onClick={() => handleDurationChange(50)}
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors ${
+                        duration === 50
+                          ? 'bg-blue-600/30 border-blue-500 text-blue-300'
+                          : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      50p (TN)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDurationChange(60)}
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors ${
+                        duration === 60
+                          ? 'bg-indigo-600/30 border-indigo-500 text-indigo-300'
+                          : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      60p (HSG)
+                    </button>
+                  </div>
                 </div>
               </div>
 

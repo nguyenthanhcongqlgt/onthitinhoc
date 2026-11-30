@@ -31,7 +31,7 @@ export const AutoExamGenerator: React.FC = () => {
   const [selectedCategoryIds, setSelectedCategoryIds] = useState<Set<number>>(new Set());
   
   const [testName, setTestName] = useState('');
-  const [totalTime, setTotalTime] = useState(45);
+  const [totalTime, setTotalTime] = useState(50);
   const [totalScore, setTotalScore] = useState(10);
   
   const [matrixData, setMatrixData] = useState<Record<number, MatrixRowData>>({});
@@ -321,9 +321,35 @@ export const AutoExamGenerator: React.FC = () => {
               <div className="flex-1">
                 <label className="block text-xs font-semibold text-slate-400 mb-1">T.Gian (Phút)</label>
                 <input 
-                  type="number" value={totalTime} onChange={e => setTotalTime(parseInt(e.target.value) || 0)}
+                  type="number" min={1} max={300} value={totalTime || ''}
+                  onChange={e => setTotalTime(parseInt(e.target.value, 10) || 0)}
+                  onBlur={() => { if (!totalTime || totalTime < 1) setTotalTime(50); }}
                   className="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm text-white focus:border-emerald-500 outline-none"
                 />
+                <div className="flex items-center gap-1 mt-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setTotalTime(50)}
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors ${
+                      totalTime === 50
+                        ? 'bg-blue-600/30 border-blue-500 text-blue-300'
+                        : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    50p (TN)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTotalTime(60)}
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors ${
+                      totalTime === 60
+                        ? 'bg-indigo-600/30 border-indigo-500 text-indigo-300'
+                        : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    60p (HSG)
+                  </button>
+                </div>
               </div>
               <div className="flex-1">
                 <label className="block text-xs font-semibold text-slate-400 mb-1">Tổng điểm</label>

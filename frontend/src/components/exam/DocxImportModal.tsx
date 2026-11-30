@@ -47,7 +47,7 @@ export const DocxImportModal: React.FC<DocxImportModalProps> = ({
 
   // Form Metadata
   const [title, setTitle] = useState<string>('ĐỀ THI KHẢO SÁT TIN HỌC 2025 - THPT QUẤT LÂM');
-  const [duration, setDuration] = useState<number>(50);
+  const [duration, setDuration] = useState<number>(60);
   const [matrixPreset, setMatrixPreset] = useState<string>('HSG_QUAT_LAM');
   const [accessType, setAccessType] = useState<'PUBLIC' | 'PROTECTED'>('PUBLIC');
   const [accessCode, setAccessCode] = useState<string>('');
@@ -415,10 +415,41 @@ export const DocxImportModal: React.FC<DocxImportModalProps> = ({
                     <label className="block text-slate-400 font-semibold mb-1">Thời gian thi (phút)</label>
                     <input
                       type="number"
-                      value={duration}
-                      onChange={(e) => setDuration(Number(e.target.value))}
+                      min={1}
+                      max={300}
+                      value={duration || ''}
+                      onChange={(e) => setDuration(parseInt(e.target.value, 10) || 0)}
+                      onBlur={() => {
+                        if (!duration || duration < 1) {
+                          setDuration(matrixPreset === 'BGD_2025' ? 50 : 60);
+                        }
+                      }}
                       className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-white focus:border-blue-500 focus:outline-none"
                     />
+                    <div className="flex items-center gap-1 mt-1">
+                      <button
+                        type="button"
+                        onClick={() => setDuration(50)}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors ${
+                          duration === 50
+                            ? 'bg-blue-600/30 border-blue-500 text-blue-300'
+                            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        50p (TN)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDuration(60)}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors ${
+                          duration === 60
+                            ? 'bg-indigo-600/30 border-indigo-500 text-indigo-300'
+                            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        60p (HSG)
+                      </button>
+                    </div>
                   </div>
 
                   <div>

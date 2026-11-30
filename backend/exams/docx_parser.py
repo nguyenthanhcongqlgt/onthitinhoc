@@ -1191,6 +1191,9 @@ class DocxExamParser:
         if matrix_match:
             exam_metadata['matrix_preset'] = matrix_match.group(1).strip()
 
+        if not duration_match and exam_metadata.get('matrix_preset', '').upper().startswith('HSG'):
+            exam_metadata['duration_minutes'] = 60
+
         p1_total_match = re.search(r'\[(?:TONG_DIEM_P1|DIEM_P1|DIEM_PHAN_1)\]\s*([\d\.]+)', exam_body, re.IGNORECASE)
         if p1_total_match:
             exam_metadata['part1_total_points'] = float(p1_total_match.group(1).strip())
