@@ -153,6 +153,49 @@ class ExamSessionDetailSerializer(ExamSessionSerializer):
         fields = ExamSessionSerializer.Meta.fields + ['answers', 'violations']
 
     def get_answers(self, obj):
-        serializer = StudentAnswerSerializer(obj.answers.all(), many=True, context=self.context)
+        existing_answers = list(obj.answers.all())
+        if obj.status in [ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]:
+            existing_q_ids = {ans.question_id for ans in existing_answers}
+            branch = obj.selected_branch
+            exam_questions = obj.exam.questions.prefetch_related('options').all()
+            missing_answers = []
+            for q in exam_questions:
+                if q.id in existing_q_ids:
+                    continue
+                if q.part_type == 'PART_II':
+                    if branch == 'BOTH' or obj.exam.branch_mode == 'BOTH':
+                        pass
+                    elif branch in ('CS', 'ICT'):
+                        if q.branch not in ('COMMON', branch):
+                            continue
+                    else:
+                        # NONE: chỉ lấy câu COMMON (nếu đề chỉ có nhánh CS/ICT mà chưa chọn nhánh thì bỏ qua)
+                        if q.branch != 'COMMON':
+                            continue
+                missing_answers.append(
+                    StudentAnswer(
+                        id=-q.id,
+                        session=obj,
+                        question=q,
+                        selected_option=None,
+                        selected_option_label='',
+                        question_order_index=q.order_index,
+                        part2_answers={},
+                        is_correct=False,
+                        correct_subitems_count=0,
+                        score_awarded=0,
+                    )
+                )
+            if missing_answers:
+                existing_answers.extend(missing_answers)
+                existing_answers.sort(
+                    key=lambda a: (
+                        0 if a.question.part_type == 'PART_I' else 1,
+                        a.question_order_index,
+                        a.id if a.id and a.id > 0 else a.question_id,
+                    )
+                )
+
+        serializer = StudentAnswerSerializer(existing_answers, many=True, context=self.context)
         return serializer.data
 
