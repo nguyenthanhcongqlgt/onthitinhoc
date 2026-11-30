@@ -26,6 +26,7 @@ import {
   CheckCircle2,
   XCircle,
   Clock,
+  RefreshCw,
 } from 'lucide-react';
 
 export const ExamReport: React.FC = () => {
@@ -40,6 +41,7 @@ export const ExamReport: React.FC = () => {
   const [sortBy, setSortBy] = useState<'score_desc' | 'score_asc' | 'name'>('score_desc');
   const [isReminding, setIsReminding] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [isRegrading, setIsRegrading] = useState(false);
   const [showClassComparison, setShowClassComparison] = useState(false);
 
   const fetchAnalytics = useCallback(async (classFilter?: string) => {
@@ -71,6 +73,20 @@ export const ExamReport: React.FC = () => {
       toast.error(err.response?.data?.detail || 'Không thể lấy danh sách nhắc nhở.');
     } finally {
       setIsReminding(false);
+    }
+  };
+
+  const handleRegradeAll = async () => {
+    if (!examId) return;
+    setIsRegrading(true);
+    try {
+      const res = await assessmentApi.regradeExam(Number(examId));
+      toast.success(res.message || 'Đã chấm lại điểm cho toàn bộ bài thi!');
+      await fetchAnalytics(selectedClass);
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || 'Không thể chấm lại bài thi.');
+    } finally {
+      setIsRegrading(false);
     }
   };
 
@@ -183,6 +199,15 @@ export const ExamReport: React.FC = () => {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              onClick={handleRegradeAll}
+              disabled={isRegrading}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500/10 text-indigo-300 hover:bg-indigo-500/20 border border-indigo-500/30 text-xs font-bold transition-colors disabled:opacity-50"
+              title="Tính toán lại điểm số cho tất cả bài đã nộp theo quy chuẩn mới"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isRegrading ? 'animate-spin' : ''}`} />
+              {isRegrading ? 'Đang chấm lại...' : 'Chấm lại điểm'}
+            </button>
             <button
               onClick={handleRemindStudents}
               disabled={isReminding}
@@ -332,7 +357,18 @@ export const ExamReport: React.FC = () => {
                     <td className="py-2.5 text-center">{student.attempts_count}</td>
                     <td className="py-2.5 text-center font-bold">
                       {student.total_score !== null ? (
-                        <span className="text-indigo-300">{student.total_score}</span>
+                        <div className="space-y-0.5">
+                          <span className="text-indigo-300">{student.total_score}</span>
+                          {student.cs_total_score !== null &&
+                            student.cs_total_score !== undefined &&
+                            student.ict_total_score !== null &&
+                            student.ict_total_score !== undefined && (
+                              <div className="text-[10px] font-normal text-slate-400 whitespace-nowrap">
+                                CS: <strong className="text-cyan-300">{student.cs_total_score}</strong> • ICT:{' '}
+                                <strong className="text-purple-300">{student.ict_total_score}</strong>
+                              </div>
+                            )}
+                        </div>
                       ) : (
                         <span className="text-slate-600">—</span>
                       )}

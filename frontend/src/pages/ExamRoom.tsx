@@ -464,39 +464,95 @@ export const ExamRoom: React.FC = () => {
           }
         });
 
-        let p2Points = 0;
-        let p2Max = 0;
-        let p2SubCorrect = 0;
-        let p2SubTotal = 0;
+        let p2CommonPoints = 0;
+        let p2CommonMax = 0;
+        let p2CommonSubCorrect = 0;
+        let p2CommonSubTotal = 0;
+
+        let p2CsPoints = 0;
+        let p2CsMax = 0;
+        let p2CsSubCorrect = 0;
+        let p2CsSubTotal = 0;
+
+        let p2IctPoints = 0;
+        let p2IctMax = 0;
+        let p2IctSubCorrect = 0;
+        let p2IctSubTotal = 0;
 
         const scoreP2Question = (q: QuestionMasked) => {
           const qPoint = Number(q.point !== undefined && q.point !== null ? q.point : 2.0);
-          p2Max += qPoint;
           const userMap = part2Answers[q.id] || {};
           let correctCountInQ = 0;
+          let subTotalInQ = 0;
           q.options.forEach((opt) => {
-            p2SubTotal += 1;
+            subTotalInQ += 1;
             const userVal = userMap[String(opt.id)];
             if (typeof userVal === 'boolean' && opt.is_correct !== undefined && userVal === opt.is_correct) {
               correctCountInQ += 1;
-              p2SubCorrect += 1;
             }
           });
-          if (correctCountInQ === 1) p2Points += qPoint * 0.1;
-          else if (correctCountInQ === 2) p2Points += qPoint * 0.25;
-          else if (correctCountInQ === 3) p2Points += qPoint * 0.5;
-          else if (correctCountInQ === 4) p2Points += qPoint * 1.0;
+          let earned = 0;
+          if (correctCountInQ === 1) earned = qPoint * 0.1;
+          else if (correctCountInQ === 2) earned = qPoint * 0.25;
+          else if (correctCountInQ === 3) earned = qPoint * 0.5;
+          else if (correctCountInQ === 4) earned = qPoint * 1.0;
+
+          return { earned, qPoint, correctCountInQ, subTotalInQ };
         };
 
-        (payload.data.part2_common_questions || []).forEach(scoreP2Question);
+        (payload.data.part2_common_questions || []).forEach((q) => {
+          const r = scoreP2Question(q);
+          p2CommonPoints += r.earned;
+          p2CommonMax += r.qPoint;
+          p2CommonSubCorrect += r.correctCountInQ;
+          p2CommonSubTotal += r.subTotalInQ;
+        });
+
+        (payload.data.part2_branches?.CS || []).forEach((q) => {
+          const r = scoreP2Question(q);
+          p2CsPoints += r.earned;
+          p2CsMax += r.qPoint;
+          p2CsSubCorrect += r.correctCountInQ;
+          p2CsSubTotal += r.subTotalInQ;
+        });
+
+        (payload.data.part2_branches?.ICT || []).forEach((q) => {
+          const r = scoreP2Question(q);
+          p2IctPoints += r.earned;
+          p2IctMax += r.qPoint;
+          p2IctSubCorrect += r.correctCountInQ;
+          p2IctSubTotal += r.subTotalInQ;
+        });
+
+        let p2Points = p2CommonPoints;
+        let p2Max = p2CommonMax;
+        let p2SubCorrect = p2CommonSubCorrect;
+        let p2SubTotal = p2CommonSubTotal;
 
         if (isBoth) {
-          (payload.data.part2_branches?.CS || []).forEach(scoreP2Question);
-          (payload.data.part2_branches?.ICT || []).forEach(scoreP2Question);
+          const csTotal = p2CommonPoints + p2CsPoints;
+          const ictTotal = p2CommonPoints + p2IctPoints;
+          if (csTotal >= ictTotal) {
+            p2Points = csTotal;
+            p2Max = p2CommonMax + p2CsMax;
+            p2SubCorrect = p2CommonSubCorrect + p2CsSubCorrect;
+            p2SubTotal = p2CommonSubTotal + p2CsSubTotal;
+          } else {
+            p2Points = ictTotal;
+            p2Max = p2CommonMax + p2IctMax;
+            p2SubCorrect = p2CommonSubCorrect + p2IctSubCorrect;
+            p2SubTotal = p2CommonSubTotal + p2IctSubTotal;
+          }
         } else if (selectedBranch === 'CS') {
-          (payload.data.part2_branches?.CS || []).forEach(scoreP2Question);
+          p2Points += p2CsPoints;
+          p2Max += p2CsMax;
+          p2SubCorrect += p2CsSubCorrect;
+          p2SubTotal += p2CsSubTotal;
         } else if (selectedBranch === 'ICT') {
-          (payload.data.part2_branches?.ICT || []).forEach(scoreP2Question);
+          p2Points += p2IctPoints;
+          p2Max += p2IctMax;
+          p2SubCorrect += p2IctSubCorrect;
+          p2SubTotal += p2IctSubTotal;
         }
 
         const round2 = (num: number) => Math.round(num * 100) / 100;

@@ -266,6 +266,22 @@ export interface StudentAnswerDetail {
   score_awarded: number;
 }
 
+export interface BranchScoreDetail {
+  part2_score: number;
+  total_score: number;
+  correct_subitems: number;
+}
+
+export interface BranchBreakdown {
+  part1_score: number;
+  common_score: number;
+  cs_only_score: number;
+  ict_only_score: number;
+  cs: BranchScoreDetail;
+  ict: BranchScoreDetail;
+  best_branch: 'CS' | 'ICT';
+}
+
 export interface ExamSessionDetail {
   id: number;
   student: number;
@@ -273,6 +289,7 @@ export interface ExamSessionDetail {
   student_class: string;
   exam: number;
   exam_title: string;
+  exam_branch_mode?: 'SINGLE' | 'BOTH';
   exam_total_points?: number;
   exam_part1_total_points?: number;
   exam_part2_total_points?: number;
@@ -290,6 +307,7 @@ export interface ExamSessionDetail {
   is_locked: boolean;
   lock_reason?: string;
   competency_scores: Record<string, CompetencyScore>;
+  branch_breakdown?: BranchBreakdown | null;
   answers?: StudentAnswerDetail[];
   violations?: ViolationLog[];
   show_score_after_test?: boolean;
@@ -418,6 +436,8 @@ export interface PerStudentScore {
   student_name: string;
   student_class: string;
   total_score: number | null;
+  cs_total_score?: number | null;
+  ict_total_score?: number | null;
   percentage: number | null;
   attempts_count: number;
   status: string;

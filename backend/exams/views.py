@@ -1366,7 +1366,7 @@ class ExamAnalyticsView(APIView):
         all_sessions = ExamSession.objects.filter(
             exam=exam,
             status__in=[ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]
-        ).select_related('student').prefetch_related('student__enrolled_classrooms')
+        ).select_related('student').prefetch_related('student__enrolled_classrooms', 'answers__question')
 
         # 1. Discover all available classes for this exam
         class_set = set()
@@ -1508,6 +1508,27 @@ class ExamAnalyticsView(APIView):
             enrolled_first = s.student.enrolled_classrooms.first()
             cls_display = s.student.class_name or (enrolled_first.name if enrolled_first else 'Chưa phân lớp')
 
+            cs_total_score = None
+            ict_total_score = None
+            if exam.branch_mode == Exam.BranchMode.BOTH or s.selected_branch == 'BOTH':
+                p1_s = 0.0
+                common_s = 0.0
+                cs_s = 0.0
+                ict_s = 0.0
+                for a in s.answers.all():
+                    pts = float(a.score_awarded or 0)
+                    if a.question.part_type == Question.PartType.PART_I:
+                        p1_s += pts
+                    elif a.question.part_type == Question.PartType.PART_II:
+                        if a.question.branch == Question.Branch.CS:
+                            cs_s += pts
+                        elif a.question.branch == Question.Branch.ICT:
+                            ict_s += pts
+                        else:
+                            common_s += pts
+                cs_total_score = round(p1_s + common_s + cs_s, 2)
+                ict_total_score = round(p1_s + common_s + ict_s, 2)
+
             class_student_results.append({
                 "rank": rank,
                 "session_id": s.id,
@@ -1519,6 +1540,8 @@ class ExamAnalyticsView(APIView):
                 "part1_score": float(s.part1_score),
                 "part2_score": float(s.part2_score),
                 "total_score": float(s.total_score),
+                "cs_total_score": cs_total_score,
+                "ict_total_score": ict_total_score,
                 "selected_branch": s.selected_branch,
                 "submit_time": s.submit_time.strftime('%H:%M:%S %d/%m/%Y') if s.submit_time else '-',
                 "violation_count": s.violation_count,
@@ -1607,6 +1630,8 @@ class ExamAnalyticsView(APIView):
                 "student_name": sr['full_name'],
                 "student_class": sr['class_name'],
                 "total_score": sr['total_score'],
+                "cs_total_score": sr.get('cs_total_score'),
+                "ict_total_score": sr.get('ict_total_score'),
                 "percentage": round((sr['total_score'] / max_scale) * 100, 1) if max_scale > 0 else 0,
                 "attempts_count": ExamSession.objects.filter(exam=exam, student_id=sr['student_id']).count(),
                 "status": sr['status'],

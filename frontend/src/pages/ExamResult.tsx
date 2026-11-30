@@ -225,6 +225,66 @@ export const ExamResult: React.FC = () => {
                     Đúng {session.part2_correct_subitems_count} ý
                   </div>
                 </div>
+
+                {session.branch_breakdown && (
+                  <div className="col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div
+                      className={`rounded-2xl border p-3.5 ${
+                        session.branch_breakdown.best_branch === 'CS'
+                          ? 'border-emerald-500/40 bg-emerald-950/20'
+                          : 'border-slate-800 bg-slate-900/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="text-[11px] font-bold uppercase text-cyan-300">
+                          Hướng 1: Phần I + Chung + CS
+                        </span>
+                        {session.branch_breakdown.best_branch === 'CS' && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                            Cao nhất
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-mono text-xl font-extrabold text-white">
+                        {session.branch_breakdown.cs.total_score.toFixed(2)}{' '}
+                        <span className="text-xs text-slate-400 font-normal">
+                          / {session.exam_total_points ?? '20.00'}đ
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        Phần II (Chung + CS): <strong className="text-slate-200">{session.branch_breakdown.cs.part2_score.toFixed(2)}đ</strong> ({session.branch_breakdown.cs.correct_subitems} ý đúng)
+                      </div>
+                    </div>
+
+                    <div
+                      className={`rounded-2xl border p-3.5 ${
+                        session.branch_breakdown.best_branch === 'ICT'
+                          ? 'border-emerald-500/40 bg-emerald-950/20'
+                          : 'border-slate-800 bg-slate-900/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="text-[11px] font-bold uppercase text-purple-300">
+                          Hướng 2: Phần I + Chung + ICT
+                        </span>
+                        {session.branch_breakdown.best_branch === 'ICT' && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                            Cao nhất
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-mono text-xl font-extrabold text-white">
+                        {session.branch_breakdown.ict.total_score.toFixed(2)}{' '}
+                        <span className="text-xs text-slate-400 font-normal">
+                          / {session.exam_total_points ?? '20.00'}đ
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        Phần II (Chung + ICT): <strong className="text-slate-200">{session.branch_breakdown.ict.part2_score.toFixed(2)}đ</strong> ({session.branch_breakdown.ict.correct_subitems} ý đúng)
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

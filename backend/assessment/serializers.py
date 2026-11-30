@@ -110,16 +110,20 @@ class ExamSessionSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     show_score_after_test = serializers.BooleanField(source='exam.show_score_after_test', read_only=True)
     show_explanation_after_test = serializers.BooleanField(source='exam.show_explanation_after_test', read_only=True)
+    exam_branch_mode = serializers.CharField(source='exam.branch_mode', read_only=True)
+    branch_breakdown = serializers.SerializerMethodField()
 
     class Meta:
         model = ExamSession
         fields = [
             'id', 'student', 'student_name', 'student_class', 'exam', 'exam_title',
+            'exam_branch_mode',
             'exam_total_points', 'exam_part1_total_points', 'exam_part2_total_points',
             'selected_branch', 'status', 'status_display',
             'start_time', 'submit_time', 'total_score', 'part1_score', 'part2_score',
             'part1_correct_count', 'part2_correct_subitems_count',
             'violation_count', 'is_locked', 'lock_reason', 'competency_scores',
+            'branch_breakdown',
             'show_score_after_test', 'show_explanation_after_test'
         ]
         read_only_fields = [
@@ -128,6 +132,65 @@ class ExamSessionSerializer(serializers.ModelSerializer):
             'part2_correct_subitems_count', 'violation_count', 'is_locked',
             'lock_reason', 'competency_scores'
         ]
+
+    def get_branch_breakdown(self, instance):
+        if instance.selected_branch != 'BOTH' and instance.exam.branch_mode != 'BOTH':
+            return None
+        request = self.context.get('request')
+        if request and request.user.is_authenticated:
+            user = request.user
+            is_staff = user.role in ['ADMIN', 'TEACHER'] or user.is_superuser
+            if not is_staff and user == instance.student and not instance.exam.show_score_after_test:
+                return None
+
+        from decimal import Decimal
+        p1_score = Decimal('0.00')
+        common_score = Decimal('0.00')
+        cs_score = Decimal('0.00')
+        ict_score = Decimal('0.00')
+        common_sub = 0
+        cs_sub = 0
+        ict_sub = 0
+
+        for ans in instance.answers.all():
+            q = ans.question
+            pts = ans.score_awarded or Decimal('0.00')
+            if q.part_type == 'PART_I':
+                p1_score += pts
+            elif q.part_type == 'PART_II':
+                sub = ans.correct_subitems_count or 0
+                if q.branch == 'CS':
+                    cs_score += pts
+                    cs_sub += sub
+                elif q.branch == 'ICT':
+                    ict_score += pts
+                    ict_sub += sub
+                else:
+                    common_score += pts
+                    common_sub += sub
+
+        cs_p2 = common_score + cs_score
+        ict_p2 = common_score + ict_score
+        cs_total = p1_score + cs_p2
+        ict_total = p1_score + ict_p2
+
+        return {
+            'part1_score': float(p1_score),
+            'common_score': float(common_score),
+            'cs_only_score': float(cs_score),
+            'ict_only_score': float(ict_score),
+            'cs': {
+                'part2_score': float(cs_p2),
+                'total_score': float(cs_total),
+                'correct_subitems': common_sub + cs_sub,
+            },
+            'ict': {
+                'part2_score': float(ict_p2),
+                'total_score': float(ict_total),
+                'correct_subitems': common_sub + ict_sub,
+            },
+            'best_branch': 'CS' if cs_total >= ict_total else 'ICT',
+        }
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -143,6 +206,7 @@ class ExamSessionSerializer(serializers.ModelSerializer):
                     data['part1_correct_count'] = None
                     data['part2_correct_subitems_count'] = None
                     data['competency_scores'] = {}
+                    data['branch_breakdown'] = None
         return data
 
 class ExamSessionDetailSerializer(ExamSessionSerializer):

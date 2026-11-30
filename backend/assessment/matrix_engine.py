@@ -69,6 +69,62 @@ class ScoringMatrixEngine:
         }
         return fallback_matrix.get(correct_subitems_count, Decimal('0.00'))
 
+    @staticmethod
+    def _resolve_part2_totals(selected_branch: str, part2_by_branch: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Compute effective Part II score and subitem count without double-counting CS + ICT.
+        When selected_branch == 'BOTH', evaluate (COMMON + CS) and (COMMON + ICT) separately
+        and take the higher-scoring branch so total score never exceeds the exam's max scale.
+        """
+        common = part2_by_branch.get('COMMON', {'score': Decimal('0.00'), 'subitems': 0})
+        cs = part2_by_branch.get('CS', {'score': Decimal('0.00'), 'subitems': 0})
+        ict = part2_by_branch.get('ICT', {'score': Decimal('0.00'), 'subitems': 0})
+
+        cs_score = common['score'] + cs['score']
+        cs_sub = common['subitems'] + cs['subitems']
+        ict_score = common['score'] + ict['score']
+        ict_sub = common['subitems'] + ict['subitems']
+
+        if selected_branch == 'BOTH':
+            if cs_score >= ict_score:
+                return {
+                    'part2_score': cs_score,
+                    'part2_subitems': cs_sub,
+                    'best_branch': 'CS',
+                    'cs_part2_score': cs_score,
+                    'ict_part2_score': ict_score,
+                }
+            return {
+                'part2_score': ict_score,
+                'part2_subitems': ict_sub,
+                'best_branch': 'ICT',
+                'cs_part2_score': cs_score,
+                'ict_part2_score': ict_score,
+            }
+        elif selected_branch == 'CS':
+            return {
+                'part2_score': cs_score,
+                'part2_subitems': cs_sub,
+                'best_branch': 'CS',
+                'cs_part2_score': cs_score,
+                'ict_part2_score': common['score'],
+            }
+        elif selected_branch == 'ICT':
+            return {
+                'part2_score': ict_score,
+                'part2_subitems': ict_sub,
+                'best_branch': 'ICT',
+                'cs_part2_score': common['score'],
+                'ict_part2_score': ict_score,
+            }
+        return {
+            'part2_score': common['score'],
+            'part2_subitems': common['subitems'],
+            'best_branch': 'COMMON',
+            'cs_part2_score': common['score'],
+            'ict_part2_score': common['score'],
+        }
+
     @classmethod
     def grade_exam_session(
         cls,
@@ -175,6 +231,12 @@ class ScoringMatrixEngine:
             key=lambda q: (q.order_index, q.id)
         )
 
+        part2_by_branch = {
+            'COMMON': {'score': Decimal('0.00'), 'subitems': 0},
+            'CS': {'score': Decimal('0.00'), 'subitems': 0},
+            'ICT': {'score': Decimal('0.00'), 'subitems': 0},
+        }
+
         for question in part2_questions:
             p2_item = part2_map.get(question.id, {})
             user_sub_answers = p2_item.get('sub_answers', {}) or {}
@@ -200,8 +262,9 @@ class ScoringMatrixEngine:
                         correct_subitems += 1
 
             q_score = cls.calculate_part2_question_score(correct_subitems, matrix_rules, q_point, exam.matrix_preset)
-            part2_score += q_score
-            part2_correct_subitems_total += correct_subitems
+            branch_bucket = question.branch if question.branch in part2_by_branch else 'COMMON'
+            part2_by_branch[branch_bucket]['score'] += q_score
+            part2_by_branch[branch_bucket]['subitems'] += correct_subitems
 
             if cat in competency_tracker:
                 competency_tracker[cat]['earned'] += q_score
@@ -217,6 +280,9 @@ class ScoringMatrixEngine:
                 }
             )
 
+        resolved_p2 = cls._resolve_part2_totals(selected_branch, part2_by_branch)
+        part2_score = resolved_p2['part2_score']
+        part2_correct_subitems_total = resolved_p2['part2_subitems']
         total_score = part1_score + part2_score
 
         # 3. Calculate competency radar score percentages
@@ -312,6 +378,11 @@ class ScoringMatrixEngine:
             })
 
         # Part 2 Simulation
+        sim_p2_by_branch = {
+            'COMMON': {'score': Decimal('0.00'), 'subitems': 0},
+            'CS': {'score': Decimal('0.00'), 'subitems': 0},
+            'ICT': {'score': Decimal('0.00'), 'subitems': 0},
+        }
         for p2_item in part2_submissions:
             q_id = p2_item.get('question_id')
             user_sub_answers = p2_item.get('sub_answers', {})
@@ -338,8 +409,9 @@ class ScoringMatrixEngine:
                 })
 
             q_score = cls.calculate_part2_question_score(correct_subitems, matrix_rules, q_point, exam.matrix_preset)
-            part2_score += q_score
-            part2_correct_subitems_total += correct_subitems
+            branch_bucket = q.branch if q.branch in sim_p2_by_branch else 'COMMON'
+            sim_p2_by_branch[branch_bucket]['score'] += q_score
+            sim_p2_by_branch[branch_bucket]['subitems'] += correct_subitems
             detailed_results['part2'].append({
                 'question_id': q.id,
                 'correct_subitems': correct_subitems,
@@ -347,6 +419,9 @@ class ScoringMatrixEngine:
                 'sub_eval': sub_eval
             })
 
+        resolved_sim_p2 = cls._resolve_part2_totals(selected_branch, sim_p2_by_branch)
+        part2_score = resolved_sim_p2['part2_score']
+        part2_correct_subitems_total = resolved_sim_p2['part2_subitems']
         total_score = part1_score + part2_score
 
         return {
@@ -384,9 +459,12 @@ class ScoringMatrixEngine:
         for session in sessions:
             old_total = session.total_score
             part1_score = Decimal('0.00')
-            part2_score = Decimal('0.00')
             part1_correct_count = 0
-            part2_correct_subitems_total = 0
+            regrade_p2_by_branch = {
+                'COMMON': {'score': Decimal('0.00'), 'subitems': 0},
+                'CS': {'score': Decimal('0.00'), 'subitems': 0},
+                'ICT': {'score': Decimal('0.00'), 'subitems': 0},
+            }
 
             competency_tracker = {
                 cat.value: {'earned': Decimal('0.00'), 'max': Decimal('0.00')}
@@ -461,8 +539,9 @@ class ScoringMatrixEngine:
                                     correct_subitems += 1
 
                         q_score = cls.calculate_part2_question_score(correct_subitems, matrix_rules, q_point, exam.matrix_preset)
-                        part2_score += q_score
-                        part2_correct_subitems_total += correct_subitems
+                        branch_bucket = fresh_q.branch if fresh_q.branch in regrade_p2_by_branch else 'COMMON'
+                        regrade_p2_by_branch[branch_bucket]['score'] += q_score
+                        regrade_p2_by_branch[branch_bucket]['subitems'] += correct_subitems
 
                         if cat in competency_tracker:
                             competency_tracker[cat]['earned'] += q_score
@@ -472,6 +551,9 @@ class ScoringMatrixEngine:
                         ans.score_awarded = q_score
                         ans.save()
 
+            resolved_regrade_p2 = cls._resolve_part2_totals(session.selected_branch, regrade_p2_by_branch)
+            part2_score = resolved_regrade_p2['part2_score']
+            part2_correct_subitems_total = resolved_regrade_p2['part2_subitems']
             total_score = part1_score + part2_score
 
             competency_scores = {}
