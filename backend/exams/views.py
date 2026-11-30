@@ -1602,6 +1602,7 @@ class ExamAnalyticsView(APIView):
         for sr in class_student_results:
             submitted_student_ids.add(sr['student_id'])
             per_student_scores.append({
+                "session_id": sr['session_id'],
                 "student_id": sr['student_id'],
                 "student_name": sr['full_name'],
                 "student_class": sr['class_name'],
@@ -1632,6 +1633,7 @@ class ExamAnalyticsView(APIView):
                     enrolled_first = student.enrolled_classrooms.first()
                     cls_display = student.class_name or (enrolled_first.name if enrolled_first else 'Chưa phân lớp')
                     per_student_scores.append({
+                        "session_id": None,
                         "student_id": student.id,
                         "student_name": student.full_name or student.username,
                         "student_class": cls_display,

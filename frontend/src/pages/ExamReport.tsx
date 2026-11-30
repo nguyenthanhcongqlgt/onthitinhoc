@@ -389,9 +389,9 @@ export const ExamReport: React.FC = () => {
                       )}
                     </td>
                     <td className="py-2.5 text-right">
-                      {student.status === 'SUBMITTED' || student.status === 'LOCKED_VIOLATION' ? (
+                      {(student.status === 'SUBMITTED' || student.status === 'LOCKED_VIOLATION') && (student.session_id ?? student.student_id) ? (
                         <a
-                          href={`/result/${student.student_id}`}
+                          href={`/result/${student.session_id ?? student.student_id}`}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 text-[10px] font-bold transition-colors"

@@ -413,6 +413,7 @@ export interface SubmissionRate {
 }
 
 export interface PerStudentScore {
+  session_id?: number | null;
   student_id: number;
   student_name: string;
   student_class: string;
