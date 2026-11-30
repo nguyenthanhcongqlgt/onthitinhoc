@@ -163,15 +163,11 @@ class ExamSessionDetailSerializer(ExamSessionSerializer):
                 if q.id in existing_q_ids:
                     continue
                 if q.part_type == 'PART_II':
-                    if branch == 'BOTH' or obj.exam.branch_mode == 'BOTH':
-                        pass
-                    elif branch in ('CS', 'ICT'):
+                    if branch in ('CS', 'ICT') and obj.exam.branch_mode != 'BOTH':
                         if q.branch not in ('COMMON', branch):
                             continue
-                    else:
-                        # NONE: chỉ lấy câu COMMON (nếu đề chỉ có nhánh CS/ICT mà chưa chọn nhánh thì bỏ qua)
-                        if q.branch != 'COMMON':
-                            continue
+                    # Nếu branch == 'BOTH', exam.branch_mode == 'BOTH', hoặc branch == 'NONE' (chưa chọn nhánh):
+                    # hiển thị đầy đủ các câu Phần II của đề để tránh bị ẩn mất Phần II khi xem lại bài.
                 missing_answers.append(
                     StudentAnswer(
                         id=-q.id,
