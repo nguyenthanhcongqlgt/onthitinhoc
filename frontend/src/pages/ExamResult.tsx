@@ -368,11 +368,86 @@ export const ExamResult: React.FC = () => {
                   )}
 
                   {ans.question_part === 'PART_II' && (
-                    <div className="text-xs text-slate-400">
-                      <span>Số ý Đúng/Sai làm đúng: </span>
-                      <strong className="text-indigo-300 font-bold font-mono">
-                        {ans.correct_subitems_count} / 4 ý
-                      </strong>
+                    <div className="space-y-2.5">
+                      <div className="text-xs text-slate-400">
+                        <span>Số ý Đúng/Sai làm đúng: </span>
+                        <strong className="text-indigo-300 font-bold font-mono">
+                          {ans.correct_subitems_count !== null && ans.correct_subitems_count !== undefined
+                            ? `${ans.correct_subitems_count} / 4 ý`
+                            : 'Đang bảo mật'}
+                        </strong>
+                      </div>
+
+                      {ans.part2_details && ans.part2_details.length > 0 && (
+                        <div className="space-y-2 pt-1">
+                          {ans.part2_details.map((sub) => {
+                            const choiceLabel =
+                              sub.student_choice === true
+                                ? 'Đúng'
+                                : sub.student_choice === false
+                                ? 'Sai'
+                                : 'Chưa chọn';
+                            const correctLabel =
+                              sub.correct_answer === true
+                                ? 'Đúng'
+                                : sub.correct_answer === false
+                                ? 'Sai'
+                                : null;
+
+                            return (
+                              <div
+                                key={sub.id}
+                                className={`rounded-xl border p-3 text-xs space-y-1.5 ${
+                                  sub.is_correct === true
+                                    ? 'border-emerald-500/30 bg-emerald-950/20'
+                                    : sub.is_correct === false
+                                    ? 'border-red-500/30 bg-red-950/20'
+                                    : 'border-slate-800 bg-slate-950/50'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-3">
+                                  <div className="text-slate-200 leading-relaxed">
+                                    <strong className="text-indigo-300 mr-1.5">{sub.label})</strong>
+                                    <MathFormula text={sub.content} />
+                                  </div>
+
+                                  {sub.is_correct === true && (
+                                    <span className="shrink-0 inline-flex items-center gap-1 text-emerald-400 font-semibold">
+                                      <CheckCircle2 className="h-3.5 w-3.5" /> Đúng
+                                    </span>
+                                  )}
+                                  {sub.is_correct === false && (
+                                    <span className="shrink-0 inline-flex items-center gap-1 text-red-400 font-semibold">
+                                      <XCircle className="h-3.5 w-3.5" /> Sai
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-400">
+                                  <span>
+                                    Bạn chọn:{' '}
+                                    <strong className={sub.student_choice === null ? 'text-slate-500' : 'text-white'}>
+                                      {choiceLabel}
+                                    </strong>
+                                  </span>
+                                  {correctLabel && (
+                                    <span>
+                                      Đáp án đúng: <strong className="text-emerald-300">{correctLabel}</strong>
+                                    </span>
+                                  )}
+                                </div>
+
+                                {sub.explanation && (
+                                  <div className="text-[11px] text-amber-200/90 bg-slate-950/60 rounded-lg px-2.5 py-1.5 border border-amber-500/20">
+                                    <span className="font-semibold text-amber-400">Giải thích: </span>
+                                    <MathFormula text={sub.explanation} />
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   )}
 

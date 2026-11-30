@@ -226,6 +226,16 @@ export interface ViolationLog {
   details?: string;
 }
 
+export interface Part2SubitemDetail {
+  id: number;
+  label: string;
+  content: string;
+  student_choice: boolean | null;
+  correct_answer: boolean | null;
+  is_correct: boolean | null;
+  explanation?: string | null;
+}
+
 export interface StudentAnswerDetail {
   id: number;
   question: number;
@@ -237,6 +247,7 @@ export interface StudentAnswerDetail {
   selected_option?: number;
   selected_option_label?: string;
   part2_answers: Record<string, boolean>;
+  part2_details?: Part2SubitemDetail[];
   is_correct: boolean;
   correct_subitems_count: number;
   score_awarded: number;

@@ -17,14 +17,43 @@ class StudentAnswerSerializer(serializers.ModelSerializer):
     question_point = serializers.DecimalField(source='question.point', max_digits=5, decimal_places=2, read_only=True)
     question_explanation = serializers.CharField(source='question.explanation', read_only=True)
     selected_option_label = serializers.CharField(source='selected_option.label', read_only=True)
+    part2_details = serializers.SerializerMethodField()
 
     class Meta:
         model = StudentAnswer
         fields = [
             'id', 'question', 'question_content', 'question_part', 'question_branch',
-            'question_point', 'question_explanation', 'selected_option', 'selected_option_label', 'part2_answers',
+            'question_point', 'question_explanation', 'selected_option', 'selected_option_label',
+            'part2_answers', 'part2_details',
             'is_correct', 'correct_subitems_count', 'score_awarded'
         ]
+
+    def get_part2_details(self, instance):
+        if instance.question.part_type != 'PART_II':
+            return []
+        user_sub_answers = instance.part2_answers or {}
+        details = []
+        for opt in instance.question.options.all().order_by('order_index'):
+            opt_id_key = str(opt.id)
+            label_key = opt.label.lower()
+            if opt_id_key in user_sub_answers:
+                student_choice = bool(user_sub_answers[opt_id_key])
+            elif label_key in user_sub_answers:
+                student_choice = bool(user_sub_answers[label_key])
+            else:
+                student_choice = None
+
+            is_sub_correct = (student_choice == opt.is_correct) if student_choice is not None else False
+            details.append({
+                'id': opt.id,
+                'label': opt.label,
+                'content': opt.content,
+                'student_choice': student_choice,
+                'correct_answer': opt.is_correct,
+                'is_correct': is_sub_correct,
+                'explanation': opt.explanation,
+            })
+        return details
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -38,8 +67,13 @@ class StudentAnswerSerializer(serializers.ModelSerializer):
                     data['score_awarded'] = None
                     data['is_correct'] = None
                     data['correct_subitems_count'] = None
+                    for item in data.get('part2_details') or []:
+                        item['correct_answer'] = None
+                        item['is_correct'] = None
                 if not exam.show_explanation_after_test:
                     data['question_explanation'] = None
+                    for item in data.get('part2_details') or []:
+                        item['explanation'] = None
         return data
 
 class ExamSessionSerializer(serializers.ModelSerializer):
