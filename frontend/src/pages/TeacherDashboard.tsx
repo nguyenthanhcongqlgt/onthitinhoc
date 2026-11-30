@@ -188,7 +188,7 @@ export const TeacherDashboard: React.FC = () => {
 
   const fetchData = async () => {
     try {
-      const [examsData, sessionsData, feedbacksData, classesData, categoriesData, questionsData, sittingsData, foldersData] = await Promise.all([
+      const results = await Promise.allSettled([
         examsApi.getExams(),
         assessmentApi.getSessions(),
         examsApi.getQuestionFeedbacks(),
@@ -198,24 +198,27 @@ export const TeacherDashboard: React.FC = () => {
         sittingsApi.list(),
         foldersApi.getFolders(),
       ]);
-      setExams(examsData);
-      setSessions(sessionsData);
-      setFeedbacks(feedbacksData);
-      setClassRooms(classesData);
-      setBankCategories(categoriesData);
-      setBankQuestions(questionsData);
-      setSittings(sittingsData);
-      setFolders(foldersData);
+      const getVal = <T,>(idx: number, fallback: T): T =>
+        results[idx].status === 'fulfilled' ? (results[idx] as PromiseFulfilledResult<T>).value : fallback;
+
+      setExams(getVal(0, []));
+      setSessions(getVal(1, []));
+      setFeedbacks(getVal(2, []));
+      setClassRooms(getVal(3, []));
+      setBankCategories(getVal(4, []));
+      setBankQuestions(getVal(5, []));
+      setSittings(getVal(6, []));
+      setFolders(getVal(7, []));
 
       if (isAdmin) {
-        const [teachersData, usersData, statsData] = await Promise.all([
+        const adminResults = await Promise.allSettled([
           authApi.getPendingTeachers(),
           authApi.getUsers(),
           authApi.getSystemStats(),
         ]);
-        setPendingTeachers(teachersData);
-        setUsersList(usersData);
-        setSystemStats(statsData);
+        if (adminResults[0].status === 'fulfilled') setPendingTeachers(adminResults[0].value);
+        if (adminResults[1].status === 'fulfilled') setUsersList(adminResults[1].value);
+        if (adminResults[2].status === 'fulfilled') setSystemStats(adminResults[2].value);
       }
     } catch (err) {
       console.error(err);

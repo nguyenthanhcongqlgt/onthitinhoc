@@ -111,7 +111,6 @@ class ExamSessionSerializer(serializers.ModelSerializer):
     show_score_after_test = serializers.BooleanField(source='exam.show_score_after_test', read_only=True)
     show_explanation_after_test = serializers.BooleanField(source='exam.show_explanation_after_test', read_only=True)
     exam_branch_mode = serializers.CharField(source='exam.branch_mode', read_only=True)
-    branch_breakdown = serializers.SerializerMethodField()
 
     class Meta:
         model = ExamSession
@@ -123,7 +122,6 @@ class ExamSessionSerializer(serializers.ModelSerializer):
             'start_time', 'submit_time', 'total_score', 'part1_score', 'part2_score',
             'part1_correct_count', 'part2_correct_subitems_count',
             'violation_count', 'is_locked', 'lock_reason', 'competency_scores',
-            'branch_breakdown',
             'show_score_after_test', 'show_explanation_after_test'
         ]
         read_only_fields = [
@@ -132,6 +130,30 @@ class ExamSessionSerializer(serializers.ModelSerializer):
             'part2_correct_subitems_count', 'violation_count', 'is_locked',
             'lock_reason', 'competency_scores'
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        if request and request.user.is_authenticated:
+            user = request.user
+            is_staff = user.role in ['ADMIN', 'TEACHER'] or user.is_superuser
+            if not is_staff and user == instance.student:
+                if not instance.exam.show_score_after_test:
+                    data['total_score'] = None
+                    data['part1_score'] = None
+                    data['part2_score'] = None
+                    data['part1_correct_count'] = None
+                    data['part2_correct_subitems_count'] = None
+                    data['competency_scores'] = {}
+        return data
+
+class ExamSessionDetailSerializer(ExamSessionSerializer):
+    answers = serializers.SerializerMethodField()
+    violations = ViolationLogSerializer(many=True, read_only=True)
+    branch_breakdown = serializers.SerializerMethodField()
+
+    class Meta(ExamSessionSerializer.Meta):
+        fields = ExamSessionSerializer.Meta.fields + ['branch_breakdown', 'answers', 'violations']
 
     def get_branch_breakdown(self, instance):
         if instance.selected_branch != 'BOTH' and instance.exam.branch_mode != 'BOTH':
@@ -200,21 +222,8 @@ class ExamSessionSerializer(serializers.ModelSerializer):
             is_staff = user.role in ['ADMIN', 'TEACHER'] or user.is_superuser
             if not is_staff and user == instance.student:
                 if not instance.exam.show_score_after_test:
-                    data['total_score'] = None
-                    data['part1_score'] = None
-                    data['part2_score'] = None
-                    data['part1_correct_count'] = None
-                    data['part2_correct_subitems_count'] = None
-                    data['competency_scores'] = {}
                     data['branch_breakdown'] = None
         return data
-
-class ExamSessionDetailSerializer(ExamSessionSerializer):
-    answers = serializers.SerializerMethodField()
-    violations = ViolationLogSerializer(many=True, read_only=True)
-
-    class Meta(ExamSessionSerializer.Meta):
-        fields = ExamSessionSerializer.Meta.fields + ['answers', 'violations']
 
     def get_answers(self, obj):
         existing_answers = list(obj.answers.all())
