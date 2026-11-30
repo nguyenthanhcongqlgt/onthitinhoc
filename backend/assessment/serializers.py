@@ -12,20 +12,39 @@ class ViolationLogSerializer(serializers.ModelSerializer):
 
 class StudentAnswerSerializer(serializers.ModelSerializer):
     question_content = serializers.CharField(source='question.content', read_only=True)
+    question_code_snippet = serializers.CharField(source='question.code_snippet', read_only=True)
+    question_code_language = serializers.CharField(source='question.code_language', read_only=True)
     question_part = serializers.CharField(source='question.part_type', read_only=True)
     question_branch = serializers.CharField(source='question.branch', read_only=True)
     question_point = serializers.DecimalField(source='question.point', max_digits=5, decimal_places=2, read_only=True)
     question_explanation = serializers.CharField(source='question.explanation', read_only=True)
     selected_option_label = serializers.CharField(source='selected_option.label', read_only=True)
+    part1_options = serializers.SerializerMethodField()
     part2_details = serializers.SerializerMethodField()
 
     class Meta:
         model = StudentAnswer
         fields = [
-            'id', 'question', 'question_content', 'question_part', 'question_branch',
-            'question_point', 'question_explanation', 'selected_option', 'selected_option_label',
+            'id', 'question', 'question_content', 'question_code_snippet', 'question_code_language',
+            'question_part', 'question_branch', 'question_point', 'question_explanation',
+            'selected_option', 'selected_option_label', 'part1_options',
             'part2_answers', 'part2_details',
             'is_correct', 'correct_subitems_count', 'score_awarded'
+        ]
+
+    def get_part1_options(self, instance):
+        if instance.question.part_type != 'PART_I':
+            return []
+        return [
+            {
+                'id': opt.id,
+                'label': opt.label,
+                'content': opt.content,
+                'code_snippet': opt.code_snippet,
+                'is_correct': opt.is_correct,
+                'explanation': opt.explanation,
+            }
+            for opt in instance.question.options.all().order_by('order_index')
         ]
 
     def get_part2_details(self, instance):
@@ -67,11 +86,15 @@ class StudentAnswerSerializer(serializers.ModelSerializer):
                     data['score_awarded'] = None
                     data['is_correct'] = None
                     data['correct_subitems_count'] = None
+                    for item in data.get('part1_options') or []:
+                        item['is_correct'] = None
                     for item in data.get('part2_details') or []:
                         item['correct_answer'] = None
                         item['is_correct'] = None
                 if not exam.show_explanation_after_test:
                     data['question_explanation'] = None
+                    for item in data.get('part1_options') or []:
+                        item['explanation'] = None
                     for item in data.get('part2_details') or []:
                         item['explanation'] = None
         return data

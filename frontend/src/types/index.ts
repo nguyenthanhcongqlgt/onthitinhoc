@@ -226,6 +226,15 @@ export interface ViolationLog {
   details?: string;
 }
 
+export interface Part1OptionDetail {
+  id: number;
+  label: string;
+  content: string;
+  code_snippet?: string;
+  is_correct: boolean | null;
+  explanation?: string | null;
+}
+
 export interface Part2SubitemDetail {
   id: number;
   label: string;
@@ -240,12 +249,15 @@ export interface StudentAnswerDetail {
   id: number;
   question: number;
   question_content: string;
+  question_code_snippet?: string;
+  question_code_language?: string;
   question_part: PartType;
   question_branch: Branch;
   question_point?: number;
   question_explanation?: string;
   selected_option?: number;
   selected_option_label?: string;
+  part1_options?: Part1OptionDetail[];
   part2_answers: Record<string, boolean>;
   part2_details?: Part2SubitemDetail[];
   is_correct: boolean;

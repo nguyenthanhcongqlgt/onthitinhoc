@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { assessmentApi } from '../services/api';
 import { ExamSessionDetail } from '../types';
 import { MathFormula } from '../components/exam/MathFormula';
+import { CodeViewer } from '../components/exam/CodeViewer';
 import { QuestionDisputeModal } from '../components/exam/QuestionDisputeModal';
 import {
   Home,
@@ -345,25 +346,99 @@ export const ExamResult: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="text-xs text-slate-300">
+                  <div className="text-xs text-slate-300 space-y-2">
                     <MathFormula text={ans.question_content} />
+                    {ans.question_code_snippet && (
+                      <CodeViewer
+                        code={ans.question_code_snippet}
+                        language={ans.question_code_language || 'python'}
+                      />
+                    )}
                   </div>
 
                   {ans.question_part === 'PART_I' && (
-                    <div className="text-xs text-slate-400 flex items-center gap-2">
-                      <span>Lựa chọn của bạn:</span>
-                      <strong className="text-white">
-                        Ý {ans.selected_option_label || 'Chưa chọn'}
-                      </strong>
-                      {ans.is_correct ? (
-                        <span className="text-emerald-400 font-semibold flex items-center gap-1">
-                          <CheckCircle2 className="h-3.5 w-3.5" /> (Chính xác)
-                        </span>
-                      ) : (
-                        <span className="text-red-400 font-semibold flex items-center gap-1">
-                          <XCircle className="h-3.5 w-3.5" /> (Chưa chính xác)
-                        </span>
+                    <div className="space-y-2.5">
+                      {ans.part1_options && ans.part1_options.length > 0 && (
+                        <div className="space-y-2 pt-1">
+                          {ans.part1_options.map((opt) => {
+                            const isSelected = ans.selected_option === opt.id;
+                            const isCorrectOpt = opt.is_correct === true;
+
+                            let boxStyle = 'border-slate-800 bg-slate-950/50 text-slate-300';
+                            if (isCorrectOpt) {
+                              boxStyle = 'border-emerald-500/40 bg-emerald-950/25 text-emerald-100';
+                            } else if (isSelected && opt.is_correct === false) {
+                              boxStyle = 'border-red-500/40 bg-red-950/25 text-red-100';
+                            } else if (isSelected) {
+                              boxStyle = 'border-blue-500/40 bg-blue-950/25 text-blue-100';
+                            }
+
+                            return (
+                              <div
+                                key={opt.id}
+                                className={`rounded-xl border p-3 text-xs space-y-1.5 ${boxStyle}`}
+                              >
+                                <div className="flex items-start justify-between gap-3">
+                                  <div className="leading-relaxed">
+                                    <strong className="text-indigo-300 mr-1.5">{opt.label}.</strong>
+                                    <MathFormula text={opt.content} />
+                                  </div>
+                                  <div className="shrink-0 flex items-center gap-1.5">
+                                    {isSelected && (
+                                      <span
+                                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                          opt.is_correct === true
+                                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                            : opt.is_correct === false
+                                            ? 'bg-red-500/20 text-red-300 border border-red-500/30'
+                                            : 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
+                                        }`}
+                                      >
+                                        HS chọn
+                                      </span>
+                                    )}
+                                    {isCorrectOpt && (
+                                      <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
+                                        <CheckCircle2 className="h-3.5 w-3.5" /> Đáp án đúng
+                                      </span>
+                                    )}
+                                    {isSelected && opt.is_correct === false && (
+                                      <span className="inline-flex items-center gap-1 text-red-400 font-semibold">
+                                        <XCircle className="h-3.5 w-3.5" /> Sai
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {opt.code_snippet && (
+                                  <CodeViewer
+                                    code={opt.code_snippet}
+                                    language={ans.question_code_language || 'python'}
+                                  />
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
                       )}
+
+                      <div className="text-xs text-slate-400 flex flex-wrap items-center gap-3 pt-1">
+                        <span>
+                          Lựa chọn:{' '}
+                          <strong className="text-white">
+                            {ans.selected_option_label ? `Ý ${ans.selected_option_label}` : 'Chưa chọn'}
+                          </strong>
+                        </span>
+                        {ans.is_correct === true ? (
+                          <span className="text-emerald-400 font-semibold flex items-center gap-1">
+                            <CheckCircle2 className="h-3.5 w-3.5" /> (Chính xác)
+                          </span>
+                        ) : ans.is_correct === false ? (
+                          <span className="text-red-400 font-semibold flex items-center gap-1">
+                            <XCircle className="h-3.5 w-3.5" /> (Chưa chính xác)
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
                   )}
 
