@@ -55,18 +55,19 @@ class StudentAnswerSerializer(serializers.ModelSerializer):
         for opt in instance.question.options.all().order_by('order_index'):
             opt_id_key = str(opt.id)
             label_key = opt.label.lower()
-            if opt_id_key in user_sub_answers:
+            if opt_id_key in user_sub_answers and user_sub_answers[opt_id_key] is not None:
                 student_choice = bool(user_sub_answers[opt_id_key])
-            elif label_key in user_sub_answers:
+            elif label_key in user_sub_answers and user_sub_answers[label_key] is not None:
                 student_choice = bool(user_sub_answers[label_key])
             else:
                 student_choice = None
 
-            is_sub_correct = (student_choice == opt.is_correct) if student_choice is not None else False
+            is_sub_correct = (student_choice == opt.is_correct) if student_choice is not None else None
             details.append({
                 'id': opt.id,
                 'label': opt.label,
                 'content': opt.content,
+                'code_snippet': opt.code_snippet,
                 'student_choice': student_choice,
                 'correct_answer': opt.is_correct,
                 'is_correct': is_sub_correct,

@@ -290,6 +290,7 @@ class ExamSessionDetailView(generics.RetrieveAPIView):
             qs = ExamSession.objects.filter(student=user)
         return qs.select_related('student', 'exam').prefetch_related(
             'answers__question',
+            'answers__question__options',
             'answers__selected_option',
             'violations'
         )

@@ -239,6 +239,7 @@ export interface Part2SubitemDetail {
   id: number;
   label: string;
   content: string;
+  code_snippet?: string | null;
   student_choice: boolean | null;
   correct_answer: boolean | null;
   is_correct: boolean | null;

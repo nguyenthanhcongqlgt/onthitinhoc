@@ -103,17 +103,20 @@ class ScoringMatrixEngine:
 
         # 1. GRADE PART 1 (Trắc nghiệm nhiều lựa chọn)
         default_part1_point = Decimal(str(exam.part1_point_per_question))
+        part1_map = {
+            p1_item.get('question_id'): p1_item
+            for p1_item in (part1_submissions or [])
+            if p1_item.get('question_id') is not None
+        }
 
-        for p1_item in part1_submissions:
-            q_id = p1_item.get('question_id')
+        part1_questions = sorted(
+            [q for q in questions_map.values() if q.part_type == Question.PartType.PART_I],
+            key=lambda q: (q.order_index, q.id)
+        )
+
+        for question in part1_questions:
+            p1_item = part1_map.get(question.id, {})
             opt_id = p1_item.get('selected_option_id')
-            
-            if q_id not in questions_map:
-                continue
-
-            question = questions_map[q_id]
-            if question.part_type != Question.PartType.PART_I:
-                continue
 
             q_point = Decimal(str(question.point)) if question.point and question.point > 0 else default_part1_point
 
@@ -153,20 +156,28 @@ class ScoringMatrixEngine:
 
         # 2. GRADE PART 2 (Đúng / Sai phân hóa CS hoặc ICT)
         matrix_rules = exam.get_effective_matrix_rules()
+        part2_map = {
+            p2_item.get('question_id'): p2_item
+            for p2_item in (part2_submissions or [])
+            if p2_item.get('question_id') is not None
+        }
 
-        for p2_item in part2_submissions:
-            q_id = p2_item.get('question_id')
-            user_sub_answers = p2_item.get('sub_answers', {})
+        part2_questions = sorted(
+            [
+                q for q in questions_map.values()
+                if q.part_type == Question.PartType.PART_II
+                and (
+                    selected_branch == 'BOTH'
+                    or q.branch == Question.Branch.COMMON
+                    or q.branch == selected_branch
+                )
+            ],
+            key=lambda q: (q.order_index, q.id)
+        )
 
-            if q_id not in questions_map:
-                continue
-
-            question = questions_map[q_id]
-            # Ensure question belongs to either COMMON branch or the student's selected branch
-            if question.part_type != Question.PartType.PART_II:
-                continue
-            if selected_branch != 'BOTH' and question.branch != Question.Branch.COMMON and question.branch != selected_branch:
-                continue
+        for question in part2_questions:
+            p2_item = part2_map.get(question.id, {})
+            user_sub_answers = p2_item.get('sub_answers', {}) or {}
 
             q_point = Decimal(str(question.point)) if question.point and question.point > 0 else Decimal('2.00')
 
@@ -179,11 +190,11 @@ class ScoringMatrixEngine:
             correct_subitems = 0
             for opt in question.options.all():
                 opt_key_str = str(opt.id)
-                if opt_key_str in user_sub_answers:
+                if opt_key_str in user_sub_answers and user_sub_answers[opt_key_str] is not None:
                     user_val = bool(user_sub_answers[opt_key_str])
                     if user_val == opt.is_correct:
                         correct_subitems += 1
-                elif opt.label.lower() in user_sub_answers:
+                elif opt.label.lower() in user_sub_answers and user_sub_answers[opt.label.lower()] is not None:
                     user_val = bool(user_sub_answers[opt.label.lower()])
                     if user_val == opt.is_correct:
                         correct_subitems += 1

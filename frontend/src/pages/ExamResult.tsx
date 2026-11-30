@@ -41,6 +41,7 @@ export const ExamResult: React.FC = () => {
 
   // Dispute / Report Question Modal State
   const [disputeQuestion, setDisputeQuestion] = useState<{ id: number; number: number; content: string } | null>(null);
+  const [answerFilter, setAnswerFilter] = useState<'ALL' | 'PART_I' | 'PART_II' | 'REVIEW'>('ALL');
 
   useEffect(() => {
     // Đảm bảo thoát hoàn toàn khỏi chế độ toàn màn hình khi vào trang kết quả thi
@@ -316,34 +317,137 @@ export const ExamResult: React.FC = () => {
         )}
 
         {/* Question by Question Review */}
-        {session.answers && session.answers.length > 0 && (
+        {session.answers && session.answers.length > 0 && (() => {
+          const allAnswers = session.answers;
+          const part1Count = allAnswers.filter((a) => a.question_part === 'PART_I').length;
+          const part2Count = allAnswers.filter((a) => a.question_part === 'PART_II').length;
+          const hasScores = allAnswers.some((a) => a.score_awarded !== null && a.score_awarded !== undefined);
+          const isNeedsReview = (a: typeof allAnswers[number]) => {
+            if (a.score_awarded === null || a.score_awarded === undefined) return false;
+            if (a.question_part === 'PART_I') return a.is_correct !== true;
+            const totalSub = a.part2_details?.length || 4;
+            return (a.correct_subitems_count ?? 0) < totalSub;
+          };
+          const reviewCount = hasScores ? allAnswers.filter(isNeedsReview).length : 0;
+
+          const filteredAnswers = allAnswers.filter((a) => {
+            if (answerFilter === 'PART_I') return a.question_part === 'PART_I';
+            if (answerFilter === 'PART_II') return a.question_part === 'PART_II';
+            if (answerFilter === 'REVIEW') return isNeedsReview(a);
+            return true;
+          });
+
+          const choiceOwnerLabel = user?.role === 'STUDENT' ? 'Bạn chọn' : 'HS chọn';
+
+          return (
           <section className="rounded-3xl border border-slate-800 bg-slate-950/80 p-6 sm:p-8 space-y-6">
-            <div className="flex items-center gap-2 border-b border-slate-800 pb-4">
-              <Layers className="h-5 w-5 text-blue-400" />
-              <h3 className="text-lg font-bold text-white">
-                CHI TIẾT ĐÁP ÁN & LỜI GIẢI CÁC CÂU HỎI
-              </h3>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+              <div className="flex items-center gap-2">
+                <Layers className="h-5 w-5 text-blue-400" />
+                <h3 className="text-lg font-bold text-white">
+                  CHI TIẾT ĐÁP ÁN & LỜI GIẢI CÁC CÂU HỎI
+                </h3>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setAnswerFilter('ALL')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                    answerFilter === 'ALL'
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
+                  }`}
+                >
+                  Tất cả ({allAnswers.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAnswerFilter('PART_I')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                    answerFilter === 'PART_I'
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
+                  }`}
+                >
+                  Phần I ({part1Count})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAnswerFilter('PART_II')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                    answerFilter === 'PART_II'
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
+                  }`}
+                >
+                  Phần II - Đúng/Sai ({part2Count})
+                </button>
+                {hasScores && (
+                  <button
+                    type="button"
+                    onClick={() => setAnswerFilter('REVIEW')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                      answerFilter === 'REVIEW'
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-slate-900 text-amber-300 border border-slate-800 hover:bg-slate-800'
+                    }`}
+                  >
+                    Chưa đạt tối đa ({reviewCount})
+                  </button>
+                )}
+              </div>
             </div>
 
+            {filteredAnswers.length === 0 ? (
+              <div className="text-center py-8 text-xs text-slate-400">
+                Không có câu hỏi nào trong mục này.
+              </div>
+            ) : (
             <div className="space-y-4">
-              {session.answers.map((ans, idx) => (
+              {filteredAnswers.map((ans) => {
+                const originalIdx = allAnswers.findIndex((item) => item.id === ans.id);
+                const displayNumber = originalIdx >= 0 ? originalIdx + 1 : 1;
+                const scoreKnown = ans.score_awarded !== null && ans.score_awarded !== undefined;
+
+                return (
                 <div
                   key={ans.id}
                   className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-3"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-sm text-slate-200">
-                      Câu {idx + 1} ({ans.question_part === 'PART_I' ? 'Phần I' : `Phần II - ${ans.question_branch}`})
-                    </span>
-                    <span
-                      className={`font-mono text-xs font-bold px-2.5 py-1 rounded-lg ${
-                        ans.score_awarded > 0
-                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                          : 'bg-red-500/20 text-red-300 border border-red-500/30'
-                      }`}
-                    >
-                      +{ans.score_awarded} {ans.question_point ? `/ ${ans.question_point}` : ''} điểm
-                    </span>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-sm text-slate-200">
+                        Câu {displayNumber}
+                      </span>
+                      <span
+                        className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
+                          ans.question_part === 'PART_I'
+                            ? 'bg-blue-500/10 text-blue-300 border-blue-500/30'
+                            : 'bg-indigo-500/10 text-indigo-300 border-indigo-500/30'
+                        }`}
+                      >
+                        {ans.question_part === 'PART_I'
+                          ? 'Phần I • Trắc nghiệm'
+                          : `Phần II • Đúng/Sai (${ans.question_branch})`}
+                      </span>
+                    </div>
+
+                    {scoreKnown ? (
+                      <span
+                        className={`font-mono text-xs font-bold px-2.5 py-1 rounded-lg ${
+                          Number(ans.score_awarded) > 0
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                            : 'bg-red-500/20 text-red-300 border border-red-500/30'
+                        }`}
+                      >
+                        +{ans.score_awarded} {ans.question_point ? `/ ${ans.question_point}` : ''} điểm
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 border border-slate-700">
+                        <Lock className="h-3 w-3 text-amber-400" /> Đang bảo mật
+                      </span>
+                    )}
                   </div>
 
                   <div className="text-xs text-slate-300 space-y-2">
@@ -444,18 +548,28 @@ export const ExamResult: React.FC = () => {
 
                   {ans.question_part === 'PART_II' && (
                     <div className="space-y-2.5">
-                      <div className="text-xs text-slate-400">
-                        <span>Số ý Đúng/Sai làm đúng: </span>
-                        <strong className="text-indigo-300 font-bold font-mono">
-                          {ans.correct_subitems_count !== null && ans.correct_subitems_count !== undefined
-                            ? `${ans.correct_subitems_count} / 4 ý`
-                            : 'Đang bảo mật'}
-                        </strong>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                        <div>
+                          <span>Số ý Đúng/Sai làm đúng: </span>
+                          <strong className="text-indigo-300 font-bold font-mono">
+                            {ans.correct_subitems_count !== null && ans.correct_subitems_count !== undefined
+                              ? `${ans.correct_subitems_count} / ${ans.part2_details?.length || 4} ý`
+                              : 'Đang bảo mật'}
+                          </strong>
+                        </div>
+                        {ans.part2_details &&
+                          ans.part2_details.length > 0 &&
+                          ans.part2_details.every((sub) => sub.student_choice === null) && (
+                            <span className="px-2 py-0.5 rounded-md bg-slate-800 text-slate-400 border border-slate-700 text-[11px] font-medium">
+                              Chưa trả lời ý nào
+                            </span>
+                          )}
                       </div>
 
-                      {ans.part2_details && ans.part2_details.length > 0 && (
+                      {ans.part2_details && ans.part2_details.length > 0 ? (
                         <div className="space-y-2 pt-1">
                           {ans.part2_details.map((sub) => {
+                            const isUnanswered = sub.student_choice === null;
                             const choiceLabel =
                               sub.student_choice === true
                                 ? 'Đúng'
@@ -469,16 +583,19 @@ export const ExamResult: React.FC = () => {
                                 ? 'Sai'
                                 : null;
 
+                            let subBoxClass = 'border-slate-800 bg-slate-950/50';
+                            if (isUnanswered) {
+                              subBoxClass = 'border-slate-700/80 bg-slate-950/60';
+                            } else if (sub.is_correct === true) {
+                              subBoxClass = 'border-emerald-500/30 bg-emerald-950/20';
+                            } else if (sub.is_correct === false) {
+                              subBoxClass = 'border-red-500/30 bg-red-950/20';
+                            }
+
                             return (
                               <div
                                 key={sub.id}
-                                className={`rounded-xl border p-3 text-xs space-y-1.5 ${
-                                  sub.is_correct === true
-                                    ? 'border-emerald-500/30 bg-emerald-950/20'
-                                    : sub.is_correct === false
-                                    ? 'border-red-500/30 bg-red-950/20'
-                                    : 'border-slate-800 bg-slate-950/50'
-                                }`}
+                                className={`rounded-xl border p-3 text-xs space-y-2 ${subBoxClass}`}
                               >
                                 <div className="flex items-start justify-between gap-3">
                                   <div className="text-slate-200 leading-relaxed">
@@ -486,22 +603,40 @@ export const ExamResult: React.FC = () => {
                                     <MathFormula text={sub.content} />
                                   </div>
 
-                                  {sub.is_correct === true && (
+                                  {isUnanswered ? (
+                                    <span className="shrink-0 inline-flex items-center gap-1 text-slate-400 font-medium bg-slate-800/80 px-2 py-0.5 rounded-md text-[11px]">
+                                      Chưa chọn
+                                    </span>
+                                  ) : sub.is_correct === true ? (
                                     <span className="shrink-0 inline-flex items-center gap-1 text-emerald-400 font-semibold">
                                       <CheckCircle2 className="h-3.5 w-3.5" /> Đúng
                                     </span>
-                                  )}
-                                  {sub.is_correct === false && (
+                                  ) : sub.is_correct === false ? (
                                     <span className="shrink-0 inline-flex items-center gap-1 text-red-400 font-semibold">
                                       <XCircle className="h-3.5 w-3.5" /> Sai
                                     </span>
-                                  )}
+                                  ) : null}
                                 </div>
+
+                                {sub.code_snippet && (
+                                  <CodeViewer
+                                    code={sub.code_snippet}
+                                    language={ans.question_code_language || 'python'}
+                                  />
+                                )}
 
                                 <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-400">
                                   <span>
-                                    Bạn chọn:{' '}
-                                    <strong className={sub.student_choice === null ? 'text-slate-500' : 'text-white'}>
+                                    {choiceOwnerLabel}:{' '}
+                                    <strong
+                                      className={
+                                        sub.student_choice === null
+                                          ? 'text-slate-500'
+                                          : sub.student_choice
+                                          ? 'text-blue-300'
+                                          : 'text-amber-300'
+                                      }
+                                    >
                                       {choiceLabel}
                                     </strong>
                                   </span>
@@ -522,6 +657,10 @@ export const ExamResult: React.FC = () => {
                             );
                           })}
                         </div>
+                      ) : (
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-3 text-xs text-slate-400">
+                          Không tìm thấy dữ liệu các ý a, b, c, d của câu hỏi này.
+                        </div>
                       )}
                     </div>
                   )}
@@ -541,7 +680,7 @@ export const ExamResult: React.FC = () => {
                   <div className="pt-2 border-t border-slate-800/80 flex items-center justify-end">
                     <button
                       type="button"
-                      onClick={() => setDisputeQuestion({ id: ans.question, number: idx + 1, content: ans.question_content })}
+                      onClick={() => setDisputeQuestion({ id: ans.question, number: displayNumber, content: ans.question_content })}
                       className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-400 hover:text-red-400 hover:bg-red-500/10 px-2.5 py-1 rounded-lg transition-all"
                       title="Nếu phát hiện câu hỏi hoặc đáp án này có sai sót, hãy gửi phản ánh cho Thầy/Cô"
                     >
@@ -550,10 +689,13 @@ export const ExamResult: React.FC = () => {
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
+            )}
           </section>
-        )}
+          );
+        })()}
 
         {/* Question Dispute Modal */}
         {disputeQuestion && (

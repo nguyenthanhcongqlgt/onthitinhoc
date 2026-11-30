@@ -1652,16 +1652,19 @@ class ExamAnalyticsView(APIView):
             ans_count = answers.count()
             
             if q.part_type == Question.PartType.PART_I:
-                correct_count = answers.filter(is_correct=True).count()
-                wrong_count = answers.filter(is_correct=False).count()
+                answered_qs = answers.filter(selected_option__isnull=False)
+                correct_count = answered_qs.filter(is_correct=True).count()
+                wrong_count = answered_qs.filter(is_correct=False).count()
                 partial_count = 0
-                skipped_count = total_submissions - ans_count
+                skipped_count = (total_submissions - ans_count) + answers.filter(selected_option__isnull=True).count()
             else:
                 # Part II: 4 subitems
-                correct_count = answers.filter(correct_subitems_count=4).count()
-                wrong_count = answers.filter(correct_subitems_count=0).count()
-                partial_count = answers.filter(correct_subitems_count__gt=0, correct_subitems_count__lt=4).count()
-                skipped_count = total_submissions - ans_count
+                unanswered_count = answers.filter(part2_answers={}).count()
+                answered_qs = answers.exclude(part2_answers={})
+                correct_count = answered_qs.filter(correct_subitems_count=4).count()
+                wrong_count = answered_qs.filter(correct_subitems_count=0).count()
+                partial_count = answered_qs.filter(correct_subitems_count__gt=0, correct_subitems_count__lt=4).count()
+                skipped_count = (total_submissions - ans_count) + unanswered_count
             
             total_for_pct = max(total_submissions, 1)
             per_question_breakdown.append({
