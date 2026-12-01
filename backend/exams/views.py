@@ -819,44 +819,7 @@ class ImportDocxExamView(APIView):
             except (ExamFolder.DoesNotExist, ValueError):
                 pass
 
-        existing_exam_id = request.data.get('exam_id')
-        if existing_exam_id:
-            exam = get_object_or_404(Exam, id=existing_exam_id)
-            if exam.creator != request.user and request.user.role != User.Role.ADMIN and not request.user.is_superuser:  # M5: bỏ guard exam.creator để chặn orphan bypass
-                return Response({"detail": "Bạn chỉ có thể chỉnh sửa đề thi do chính mình tạo ra."}, status=status.HTTP_403_FORBIDDEN)
-            exam.title = custom_title
-            exam.exam_type = exam_type
-            exam.duration_minutes = duration_minutes
-            exam.matrix_preset = matrix_preset
-            exam.access_type = access_type
-            exam.part1_total_points = part1_total_points
-            exam.part2_total_points = part2_total_points
-            exam.total_points = total_points
-            if target_folder:
-                exam.folder = target_folder
-            elif folder_id in ['none', 'null', 0, '0']:
-                exam.folder = None
-            if access_code:
-                exam.access_code = access_code
-            exam.save()
-            # Clear old questions to replace with updated list
-            exam.questions.all().delete()
-        else:
-            exam = Exam.objects.create(
-                title=custom_title,
-                description=f"Đề thi gồm {parsed_data['summary']['total_questions']} câu hỏi.",
-                creator=request.user,
-                folder=target_folder,
-                exam_type=exam_type,
-                duration_minutes=duration_minutes,
-                matrix_preset=matrix_preset,
-                access_type=access_type,
-                access_code=access_code,
-                part1_total_points=part1_total_points,
-                part2_total_points=part2_total_points,
-                total_points=total_points,
-                is_active=True
-            )
+        from django.db import transaction
 
         questions_payload = request.data.get('questions')
         if isinstance(questions_payload, list) and len(questions_payload) > 0:
@@ -864,37 +827,150 @@ class ImportDocxExamView(APIView):
         else:
             final_questions = parsed_data.get('questions', [])
 
-        for q_data in final_questions:
-            default_pt = 0.50 if q_data['part_type'] == Question.PartType.PART_I else 2.00
-            q_point = q_data.get('point')
-            if q_point is None or q_point == '':
-                q_point = default_pt
+        existing_exam_id = request.data.get('exam_id')
+        with transaction.atomic():
+            if existing_exam_id:
+                exam = get_object_or_404(Exam, id=existing_exam_id)
+                if exam.creator != request.user and request.user.role != User.Role.ADMIN and not request.user.is_superuser:  # M5: bỏ guard exam.creator để chặn orphan bypass
+                    return Response({"detail": "Bạn chỉ có thể chỉnh sửa đề thi do chính mình tạo ra."}, status=status.HTTP_403_FORBIDDEN)
+                exam.title = custom_title
+                exam.exam_type = exam_type
+                exam.duration_minutes = duration_minutes
+                exam.matrix_preset = matrix_preset
+                exam.access_type = access_type
+                exam.part1_total_points = part1_total_points
+                exam.part2_total_points = part2_total_points
+                exam.total_points = total_points
+                if target_folder:
+                    exam.folder = target_folder
+                elif folder_id in ['none', 'null', 0, '0']:
+                    exam.folder = None
+                if access_code:
+                    exam.access_code = access_code
+                exam.save()
+
+                # Update existing Question & QuestionOption records in-place instead of
+                # deleting all questions, which would CASCADE-delete StudentAnswer rows!
+                existing_questions = list(exam.questions.prefetch_related('options').all())
+                existing_by_id = {q.id: q for q in existing_questions}
+                existing_by_key = {(q.part_type, q.order_index, q.branch): q for q in existing_questions}
+                existing_by_order = {(q.part_type, q.order_index): q for q in existing_questions}
             else:
-                q_point = float(q_point)
-
-            question = Question.objects.create(
-                exam=exam,
-                part_type=q_data['part_type'],
-                branch=q_data.get('branch', Question.Branch.COMMON),
-                order_index=q_data.get('order_index', 1),
-                point=q_point,
-                content=q_data['content'],
-                code_snippet=q_data.get('code_snippet', ''),
-                code_language=q_data.get('code_language', 'python'),
-                competency_category=q_data.get('competency_category', 'PROG_BASIC'),
-                difficulty_level=q_data.get('difficulty_level', 'TH'),
-                explanation=q_data.get('explanation', '')
-            )
-
-            for opt_data in q_data.get('options', []):
-                QuestionOption.objects.create(
-                    question=question,
-                    label=opt_data['label'],
-                    content=opt_data['content'],
-                    is_correct=opt_data.get('is_correct', False),
-                    order_index=opt_data.get('order_index', 1),
-                    explanation=opt_data.get('explanation', '')
+                exam = Exam.objects.create(
+                    title=custom_title,
+                    description=f"Đề thi gồm {parsed_data['summary']['total_questions']} câu hỏi.",
+                    creator=request.user,
+                    folder=target_folder,
+                    exam_type=exam_type,
+                    duration_minutes=duration_minutes,
+                    matrix_preset=matrix_preset,
+                    access_type=access_type,
+                    access_code=access_code,
+                    part1_total_points=part1_total_points,
+                    part2_total_points=part2_total_points,
+                    total_points=total_points,
+                    is_active=True
                 )
+                existing_by_id = {}
+                existing_by_key = {}
+                existing_by_order = {}
+
+            kept_question_ids = set()
+
+            for q_data in final_questions:
+                default_pt = 0.50 if q_data['part_type'] == Question.PartType.PART_I else 2.00
+                q_point = q_data.get('point')
+                if q_point is None or q_point == '':
+                    q_point = default_pt
+                else:
+                    q_point = float(q_point)
+
+                part_type = q_data['part_type']
+                branch = q_data.get('branch', Question.Branch.COMMON)
+                order_index = q_data.get('order_index', 1)
+
+                question = None
+                q_id = q_data.get('id')
+                if q_id and q_id in existing_by_id and q_id not in kept_question_ids:
+                    question = existing_by_id[q_id]
+                elif (part_type, order_index, branch) in existing_by_key:
+                    cand = existing_by_key[(part_type, order_index, branch)]
+                    if cand.id not in kept_question_ids:
+                        question = cand
+                elif (part_type, order_index) in existing_by_order:
+                    cand = existing_by_order[(part_type, order_index)]
+                    if cand.id not in kept_question_ids:
+                        question = cand
+
+                if question is not None:
+                    question.part_type = part_type
+                    question.branch = branch
+                    question.order_index = order_index
+                    question.point = q_point
+                    question.content = q_data['content']
+                    question.code_snippet = q_data.get('code_snippet', '')
+                    question.code_language = q_data.get('code_language', 'python')
+                    question.competency_category = q_data.get('competency_category', 'PROG_BASIC')
+                    question.difficulty_level = q_data.get('difficulty_level', 'TH')
+                    question.explanation = q_data.get('explanation', '')
+                    question.save()
+                else:
+                    question = Question.objects.create(
+                        exam=exam,
+                        part_type=part_type,
+                        branch=branch,
+                        order_index=order_index,
+                        point=q_point,
+                        content=q_data['content'],
+                        code_snippet=q_data.get('code_snippet', ''),
+                        code_language=q_data.get('code_language', 'python'),
+                        competency_category=q_data.get('competency_category', 'PROG_BASIC'),
+                        difficulty_level=q_data.get('difficulty_level', 'TH'),
+                        explanation=q_data.get('explanation', '')
+                    )
+
+                kept_question_ids.add(question.id)
+
+                # Sync options in-place so existing StudentAnswer.selected_option & part2_answers stay valid
+                existing_opts = list(question.options.all())
+                opts_by_id = {opt.id: opt for opt in existing_opts}
+                opts_by_label = {opt.label.upper(): opt for opt in existing_opts}
+                kept_opt_ids = set()
+
+                for opt_data in q_data.get('options', []):
+                    opt_label = opt_data['label']
+                    opt_id = opt_data.get('id')
+                    opt_obj = None
+                    if opt_id and opt_id in opts_by_id and opt_id not in kept_opt_ids:
+                        opt_obj = opts_by_id[opt_id]
+                    elif opt_label.upper() in opts_by_label:
+                        cand_opt = opts_by_label[opt_label.upper()]
+                        if cand_opt.id not in kept_opt_ids:
+                            opt_obj = cand_opt
+
+                    if opt_obj is not None:
+                        opt_obj.label = opt_label
+                        opt_obj.content = opt_data['content']
+                        opt_obj.is_correct = opt_data.get('is_correct', False)
+                        opt_obj.order_index = opt_data.get('order_index', 1)
+                        opt_obj.explanation = opt_data.get('explanation', '')
+                        opt_obj.save()
+                    else:
+                        opt_obj = QuestionOption.objects.create(
+                            question=question,
+                            label=opt_label,
+                            content=opt_data['content'],
+                            is_correct=opt_data.get('is_correct', False),
+                            order_index=opt_data.get('order_index', 1),
+                            explanation=opt_data.get('explanation', '')
+                        )
+                    kept_opt_ids.add(opt_obj.id)
+
+                if existing_opts:
+                    question.options.exclude(id__in=kept_opt_ids).delete()
+
+            if existing_exam_id:
+                exam.questions.exclude(id__in=kept_question_ids).delete()
 
         from assessment.matrix_engine import ScoringMatrixEngine
         regrade_summary = None

@@ -441,7 +441,10 @@ class ScoringMatrixEngine:
         for ALL completed student sessions when an exam's questions or answer keys are updated.
         """
         exam = Exam.objects.prefetch_related('questions__options').get(id=exam_id)
-        sessions = ExamSession.objects.filter(exam=exam).prefetch_related('answers__question__options', 'answers__selected_option')
+        sessions = ExamSession.objects.filter(
+            exam=exam,
+            status__in=[ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]
+        ).prefetch_related('answers__question__options', 'answers__selected_option')
 
         matrix_rules = exam.get_effective_matrix_rules()
         default_part1_point = Decimal(str(exam.part1_point_per_question))

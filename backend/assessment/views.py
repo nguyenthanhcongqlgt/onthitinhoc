@@ -221,6 +221,12 @@ class SubmitExamView(APIView):
 
         part1_submissions = request.data.get('part1_answers', [])
         part2_submissions = request.data.get('part2_answers', [])
+        if not part1_submissions and not part2_submissions and session.draft_answers:
+            draft = session.draft_answers or {}
+            p1_dict = draft.get('part1', {})
+            p2_dict = draft.get('part2', {})
+            part1_submissions = [{'question_id': int(qid), 'selected_option_id': opt_id} for qid, opt_id in p1_dict.items()]
+            part2_submissions = [{'question_id': int(qid), 'sub_answers': sub} for qid, sub in p2_dict.items()]
         if session.exam.branch_mode == Exam.BranchMode.BOTH or session.selected_branch == ExamSession.BranchSelected.BOTH:
             selected_branch = ExamSession.BranchSelected.BOTH
         else:
@@ -305,6 +311,12 @@ class SimulateScoringView(APIView):
         exam = get_object_or_404(Exam, id=exam_id)
         part1_submissions = request.data.get('part1_answers', [])
         part2_submissions = request.data.get('part2_answers', [])
+        if not part1_submissions and not part2_submissions and session.draft_answers:
+            draft = session.draft_answers or {}
+            p1_dict = draft.get('part1', {})
+            p2_dict = draft.get('part2', {})
+            part1_submissions = [{'question_id': int(qid), 'selected_option_id': opt_id} for qid, opt_id in p1_dict.items()]
+            part2_submissions = [{'question_id': int(qid), 'sub_answers': sub} for qid, sub in p2_dict.items()]
         selected_branch = request.data.get('selected_branch', 'CS')
         custom_matrix = request.data.get('custom_matrix', None)
 
@@ -372,9 +384,12 @@ class LiveProctorView(APIView):
             p2_answered = len(draft.get('part2', {}))
             answered_total = p1_answered + p2_answered
 
-            # If already submitted, use recorded answers count
-            if s.status == ExamSession.Status.SUBMITTED:
-                answered_total = s.answers.count()
+            # If already submitted, count only answers where the student actually selected something
+            if s.status in [ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]:
+                from django.db.models import Q
+                answered_total = s.answers.filter(
+                    Q(selected_option__isnull=False) | ~Q(selected_option_label='') | ~Q(part2_answers={})
+                ).count()
 
             progress_pct = round((answered_total / total_questions * 100), 1) if total_questions > 0 else 0
             if progress_pct > 100:

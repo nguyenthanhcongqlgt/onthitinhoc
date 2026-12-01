@@ -664,7 +664,7 @@ export const ExamRoom: React.FC = () => {
     startTimeIso: payload?.start_time || '',
     onTimeUp: () => {
       alert('Hết giờ làm bài! Hệ thống đang tự động thu bài của bạn.');
-      handleSubmitExam();
+      handleSubmitExam(true);
     },
   });
 
