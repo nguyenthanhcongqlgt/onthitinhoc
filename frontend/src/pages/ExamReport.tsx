@@ -6,6 +6,7 @@ import { SubmissionDonutChart } from '../components/exam/charts/SubmissionDonutC
 import { StudentScoreBarChart } from '../components/exam/charts/StudentScoreBarChart';
 import { QuestionBreakdownChart } from '../components/exam/charts/QuestionBreakdownChart';
 import { StudentExamTrackingModal } from '../components/exam/StudentExamTrackingModal';
+import { HsgReportPanel } from '../components/exam/HsgReportPanel';
 import { toast } from 'sonner';
 import {
   ArrowLeft,
@@ -46,6 +47,7 @@ export const ExamReport: React.FC = () => {
   const [isRegrading, setIsRegrading] = useState(false);
   const [showClassComparison, setShowClassComparison] = useState(false);
   const [trackingStudent, setTrackingStudent] = useState<{ id: number; name: string } | null>(null);
+  const [reportMode, setReportMode] = useState<'OVERVIEW' | 'HSG'>('OVERVIEW');
 
   const fetchAnalytics = useCallback(async (classFilter?: string) => {
     if (!examId) return;
@@ -234,7 +236,25 @@ export const ExamReport: React.FC = () => {
               <p className="text-xs text-slate-400">Tổng quan kết quả bài kiểm tra</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {data.available_classes && data.available_classes.length > 0 && (
+              <div className="flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5">
+                <Filter className="h-3.5 w-3.5 text-slate-400" />
+                <select
+                  value={selectedClass}
+                  onChange={(e) => setSelectedClass(e.target.value)}
+                  className="bg-transparent text-xs font-semibold text-slate-200 focus:outline-none"
+                  aria-label="Lọc theo lớp"
+                >
+                  <option value="ALL" className="bg-slate-900">Tất cả lớp</option>
+                  {data.available_classes.map((cls) => (
+                    <option key={cls} value={cls} className="bg-slate-900">
+                      Lớp {cls}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <button
               onClick={handleRegradeAll}
               disabled={isRegrading}
@@ -265,6 +285,47 @@ export const ExamReport: React.FC = () => {
       </div>
 
       <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
+        {/* Mode Switcher: Tổng quan vs Báo cáo Đội tuyển HSG */}
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900/90 p-2 rounded-2xl border border-slate-800">
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setReportMode('OVERVIEW')}
+              className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                reportMode === 'OVERVIEW'
+                  ? 'bg-blue-600 text-white shadow'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
+              }`}
+            >
+              <BarChart3 className="h-4 w-4" />
+              Báo cáo Tổng quan
+            </button>
+            <button
+              onClick={() => setReportMode('HSG')}
+              className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                reportMode === 'HSG'
+                  ? 'bg-indigo-600 text-white shadow'
+                  : 'text-indigo-300 hover:bg-indigo-500/10'
+              }`}
+            >
+              <Award className="h-4 w-4 text-amber-400" />
+              Báo cáo Chuyên sâu HSG (5 Bảng + Đề xuất Kiến thức)
+            </button>
+          </div>
+          {selectedClass !== 'ALL' && (
+            <span className="text-xs text-blue-300 px-3">
+              Đang lọc theo lớp: <strong>{selectedClass}</strong>
+            </span>
+          )}
+        </div>
+
+        {reportMode === 'HSG' ? (
+          <HsgReportPanel
+            examId={Number(examId)}
+            selectedClass={selectedClass}
+            onSelectStudent={(id, name) => setTrackingStudent({ id, name })}
+          />
+        ) : (
+          <>
         {/* Row 1: KPI Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 text-center">
@@ -682,6 +743,8 @@ export const ExamReport: React.FC = () => {
             </table>
           </div>
         </div>
+          </>
+        )}
       </div>
 
       {trackingStudent && (

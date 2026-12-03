@@ -8,6 +8,7 @@ import {
   SystemStats,
   LiveProctorData,
   ExamAnalyticsData,
+  HsgReportData,
   StudentAnalyticsData,
   StudentExamTrackingData,
   QuestionFeedback,
@@ -252,6 +253,18 @@ export const examsApi = {
   },
   exportExcel: async (examId: number) => {
     const res = await apiClient.get(`/exams/${examId}/export-excel/`, {
+      responseType: 'blob',
+    });
+    return res.data;
+  },
+  getHsgReport: async (examId: number, className?: string): Promise<HsgReportData> => {
+    const query = className && className !== 'ALL' ? `?class_name=${encodeURIComponent(className)}` : '';
+    const res = await apiClient.get(`/exams/${examId}/hsg-report/${query}`);
+    return res.data;
+  },
+  exportHsgExcel: async (examId: number, className?: string) => {
+    const query = className && className !== 'ALL' ? `?class_name=${encodeURIComponent(className)}` : '';
+    const res = await apiClient.get(`/exams/${examId}/export-hsg-excel/${query}`, {
       responseType: 'blob',
     });
     return res.data;

@@ -596,4 +596,154 @@ export interface StudentExamTrackingData {
   not_started_exams: StudentExamTrackingNotStarted[];
 }
 
+export interface HsgReportStudentSummary {
+  stt: number;
+  session_id: number;
+  student_id: number;
+  student_name: string;
+  username: string;
+  class_name: string;
+  selected_branch: string;
+  p1_correct: number;
+  p1_wrong: number;
+  p1_total: number;
+  p1_rate: number;
+  p1_score: number;
+  p2_correct_subitems: number;
+  p2_total_subitems: number;
+  p2_score: number;
+  total_score: number;
+  rank: number;
+  note: string;
+}
+
+export interface HsgDescriptiveStat {
+  metric: string;
+  part1: number;
+  part2: number;
+  total: number;
+  rate_pct: number;
+  comment: string;
+}
+
+export interface HsgPart2Header {
+  question_id: number;
+  order_number: number;
+  label: string;
+  branch: string;
+  branch_label: string;
+  competency_category: string;
+  competency_display: string;
+}
+
+export interface HsgPart2MatrixRow {
+  student_id: number;
+  student_name: string;
+  selected_branch: string;
+  cells: Array<{
+    question_id: number;
+    skipped: boolean;
+    score: number | null;
+    subitems: number | null;
+  }>;
+  total_part2_score: number;
+}
+
+export interface HsgPart1DetailRow {
+  question_id: number;
+  number: number;
+  content_snippet: string;
+  competency_category: string;
+  competency_display: string;
+  difficulty_level: string;
+  difficulty_display: string;
+  observed_level: string;
+  correct_answer: string;
+  choices: Array<{
+    student_id: number;
+    student_name: string;
+    chosen: string;
+    is_correct: boolean;
+  }>;
+  correct_count: number;
+  wrong_count: number;
+  wrong_rate: number;
+  wrong_students: string[];
+}
+
+export interface HsgPart2ScoreRow {
+  question_id: number;
+  number: number;
+  label: string;
+  branch: string;
+  branch_label: string;
+  competency_display: string;
+  key_a: string;
+  key_b: string;
+  key_c: string;
+  key_d: string;
+  student_results: Array<{
+    student_id: number;
+    skipped: boolean;
+    subitems_correct: number | null;
+    score: number | null;
+  }>;
+}
+
+export interface HsgPart2SubitemRow {
+  question_id: number;
+  question_number: number;
+  question_label: string;
+  branch: string;
+  branch_label: string;
+  sub_label: string;
+  correct_answer: string;
+  active_students: number;
+  choices: Array<{
+    student_id: number;
+    skipped: boolean;
+    chosen: string;
+    is_correct: boolean | null;
+  }>;
+  correct_count: number;
+  wrong_count: number;
+  wrong_rate: number;
+  wrong_students: string[];
+}
+
+export interface HsgKnowledgeGap {
+  category: string;
+  category_display: string;
+  total_checks: number;
+  wrong_checks: number;
+  error_rate: number;
+  accuracy_rate: number;
+  priority: 'CAO' | 'TRUNG BÌNH' | 'ỔN ĐỊNH';
+  weak_questions: string[];
+  recommendation: string;
+}
+
+export interface HsgReportData {
+  exam_id: number;
+  exam_title: string;
+  selected_class: string;
+  student_count: number;
+  scoring_rule_text: string;
+  max_scales: {
+    part1: number;
+    part2: number;
+    total: number;
+    p1_questions: number;
+    p2_subitems: number;
+  };
+  student_summaries: HsgReportStudentSummary[];
+  descriptive_stats: HsgDescriptiveStat[];
+  part2_question_headers: HsgPart2Header[];
+  part2_matrix_by_student: HsgPart2MatrixRow[];
+  part1_details: HsgPart1DetailRow[];
+  part2_question_scores: HsgPart2ScoreRow[];
+  part2_subitem_details: HsgPart2SubitemRow[];
+  knowledge_gaps: HsgKnowledgeGap[];
+}
+
 

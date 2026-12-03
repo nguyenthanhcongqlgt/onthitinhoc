@@ -18,7 +18,9 @@ from .views import (
     ExamSittingViewSet,
     ExamFolderViewSet,
     RemindStudentsView,
-    ExportExamExcelView
+    ExportExamExcelView,
+    HsgExamReportView,
+    ExportHsgExcelView
 )
 from .matrix_views import MatrixValidationView, GenerateExamFromMatrixView
 
@@ -42,6 +44,8 @@ urlpatterns = [
     path('exams/<int:exam_id>/verify-code/', VerifyAccessCodeView.as_view(), name='verify_access_code'),
     path('exams/<int:exam_id>/remind-students/', RemindStudentsView.as_view(), name='remind_students'),
     path('exams/<int:exam_id>/export-excel/', ExportExamExcelView.as_view(), name='export_exam_excel'),
+    path('exams/<int:exam_id>/hsg-report/', HsgExamReportView.as_view(), name='hsg_exam_report'),
+    path('exams/<int:exam_id>/export-hsg-excel/', ExportHsgExcelView.as_view(), name='export_hsg_excel'),
     path('exams/quick-join/', QuickJoinExamView.as_view(), name='quick_join_exam'),
     path('exams/matrix-validate/', MatrixValidationView.as_view(), name='matrix_validate'),
     path('exams/matrix-generate/', GenerateExamFromMatrixView.as_view(), name='matrix_generate'),

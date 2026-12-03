@@ -2023,6 +2023,56 @@ class ExportExamExcelView(APIView):
         return response
 
 
+class HsgExamReportView(APIView):
+    """
+    Báo cáo thống kê chuyên sâu dành riêng cho đối tượng Đội tuyển HSG:
+    5 bảng chuẩn hóa (Xếp hạng, Mô tả Mean/Median/SD, Điểm từng câu P.II,
+    Chi tiết P.I, Chi tiết từng ý P.II) + Phân tích lỗ hổng kiến thức theo chuyên đề.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, exam_id):
+        from .hsg_report import build_hsg_report_data
+
+        exam = get_object_or_404(Exam, id=exam_id)
+        if not (request.user.role in [User.Role.ADMIN, User.Role.TEACHER] or request.user.is_superuser):
+            return Response({"detail": "Không có quyền truy cập báo cáo HSG."}, status=status.HTTP_403_FORBIDDEN)
+        if not (request.user.is_superuser or request.user.role == User.Role.ADMIN or exam.creator == request.user or exam.shared_teachers.filter(id=request.user.id).exists() or exam.is_shared_with_all_teachers):
+            return Response({"detail": "Bạn không có quyền truy cập đề thi của giáo viên khác."}, status=status.HTTP_403_FORBIDDEN)
+
+        requested_class = request.query_params.get('class_name', 'ALL').strip() or 'ALL'
+        report_data = build_hsg_report_data(exam, requested_class=requested_class)
+        return Response(report_data)
+
+
+class ExportHsgExcelView(APIView):
+    """Xuất Báo cáo Thống kê Đội tuyển HSG ra file Excel (.xlsx) 4 sheet."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, exam_id):
+        from urllib.parse import quote
+        from django.http import HttpResponse
+        from .hsg_report import build_hsg_report_data, generate_hsg_excel
+
+        exam = get_object_or_404(Exam, id=exam_id)
+        if not (request.user.role in [User.Role.ADMIN, User.Role.TEACHER] or request.user.is_superuser):
+            return Response({"detail": "Không có quyền xuất báo cáo HSG."}, status=status.HTTP_403_FORBIDDEN)
+        if not (request.user.is_superuser or request.user.role == User.Role.ADMIN or exam.creator == request.user or exam.shared_teachers.filter(id=request.user.id).exists() or exam.is_shared_with_all_teachers):
+            return Response({"detail": "Bạn không có quyền truy cập đề thi của giáo viên khác."}, status=status.HTTP_403_FORBIDDEN)
+
+        requested_class = request.query_params.get('class_name', 'ALL').strip() or 'ALL'
+        report_data = build_hsg_report_data(exam, requested_class=requested_class)
+        buffer = generate_hsg_excel(report_data)
+
+        encoded_name = quote(f"Bao_cao_HSG_{exam.title or exam.id}.xlsx")
+        response = HttpResponse(
+            buffer.getvalue(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        response['Content-Disposition'] = f'attachment; filename="bao_cao_hsg_{exam.id}.xlsx"; filename*=UTF-8\'\'{encoded_name}'
+        return response
+
+
 class QuestionFeedbackViewSet(viewsets.ModelViewSet):
     """
     API for students to submit dispute/feedback on questions and
