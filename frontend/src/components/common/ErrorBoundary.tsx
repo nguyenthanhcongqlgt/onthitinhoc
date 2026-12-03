@@ -1,5 +1,6 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { isChunkLoadError, tryReloadForChunkError } from '../../utils/lazyWithRetry';
 
 interface Props {
   children?: ReactNode;
@@ -22,6 +23,9 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('Uncaught error:', error, errorInfo);
+    if (isChunkLoadError(error)) {
+      tryReloadForChunkError();
+    }
   }
 
   public render() {

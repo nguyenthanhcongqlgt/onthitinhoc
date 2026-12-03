@@ -186,8 +186,8 @@ class Exam(models.Model):
     # Anti-Cheat configurations
     max_tab_violations = models.IntegerField(default=5, verbose_name='Số lần tối đa chuyển tab/cửa sổ')
     allow_run_code = models.BooleanField(default=True, verbose_name='Cho phép học sinh chạy thử Code (IDE)')
-    shuffle_questions = models.BooleanField(default=True, verbose_name='Đảo thứ tự câu hỏi')
-    shuffle_options = models.BooleanField(default=True, verbose_name='Đảo thứ tự phương án A/B/C/D')
+    shuffle_questions = models.BooleanField(default=False, verbose_name='Đảo thứ tự câu hỏi')
+    shuffle_options = models.BooleanField(default=False, verbose_name='Đảo thứ tự phương án A/B/C/D')
     
     # Scoring configurations
     part1_total_points = models.DecimalField(
@@ -353,7 +353,7 @@ class UserAISetting(models.Model):
     )
     model = models.CharField(
         max_length=100,
-        default='gemini-3.7-flash',
+        default='gemini-2.5-flash',
         verbose_name='Mô hình AI'
     )
     base_url = models.CharField(

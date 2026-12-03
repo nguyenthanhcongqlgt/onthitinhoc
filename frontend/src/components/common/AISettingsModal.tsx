@@ -39,7 +39,7 @@ export interface AISettings {
 export const DEFAULT_AI_SETTINGS: AISettings = {
   provider: 'gemini',
   apiKey: '',
-  model: 'gemini-3.6-flash',
+  model: 'gemini-2.5-flash',
   baseUrl: '',
   autoExplain: true,
   useSharedAdminApi: false,
@@ -55,15 +55,13 @@ export const AI_PROVIDERS = [
     badge: 'Khuyên dùng • Miễn phí',
     badgeColor: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
     icon: '🌟',
-    description: 'Ưu tiên Gemini 3.6 Flash & Gemini 3.5 Flash Lite để đạt tốc độ siêu nhanh và ổn định cao nhất, không lo quá tải.',
-    defaultModel: 'gemini-3.6-flash',
+    description: 'Ưu tiên Gemini 2.5 Flash & Gemini 2.5 Flash Lite để đạt tốc độ nhanh và ổn định cao nhất trên Google Gemini API.',
+    defaultModel: 'gemini-2.5-flash',
     models: [
-      { id: 'gemini-3.6-flash', name: 'Gemini 3.6 Flash (⭐ Khuyên dùng - Cực nhanh, 100% ổn định)' },
-      { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite (🚀 Dự phòng chính - Hạn mức Khủng 500 lượt/ngày, 15 RPM)' },
-      { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash Lite (🔥 Dự phòng 500 lượt/ngày, 15 RPM)' },
-      { id: 'gemini-3.7-flash', name: 'Gemini 3.7 Flash (Đỉnh cao suy luận - Có thể gặp 503 khi Google quá tải)' },
-      { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash (Thế hệ mới)' },
-      { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash (Thế hệ 3.5)' },
+      { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash (⭐ Khuyên dùng - Nhanh, thông minh, ổn định)' },
+      { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash Lite (🚀 Siêu tốc - Hạn mức cao)' },
+      { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash (🔥 Dự phòng ổn định)' },
+      { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro (🧠 Suy luận chuyên sâu thuật toán HSG)' },
     ],
     keyUrl: 'https://aistudio.google.com/app/apikey',
     keyGuide: 'Lấy API Key miễn phí tại Google AI Studio',
@@ -98,7 +96,10 @@ export const getStoredAISettings = (): AISettings => {
       const parsed = JSON.parse(raw);
       if (parsed.provider !== 'gemini' && parsed.provider !== 'openai') {
         parsed.provider = 'gemini';
-        parsed.model = 'gemini-3.7-flash';
+        parsed.model = 'gemini-2.5-flash';
+      }
+      if (parsed.provider === 'gemini' && typeof parsed.model === 'string' && parsed.model.startsWith('gemini-3.')) {
+        parsed.model = 'gemini-2.5-flash';
       }
       return { ...DEFAULT_AI_SETTINGS, ...parsed };
     }
@@ -160,7 +161,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ isOpen, onClos
     admin_name: 'Super Admin (Thầy Công)',
     admin_has_api: false,
     admin_provider: 'gemini',
-    admin_model: 'gemini-3.7-flash',
+    admin_model: 'gemini-2.5-flash',
     is_granted_shared_access: false,
   });
 
@@ -193,7 +194,10 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ isOpen, onClos
           const loadedSettings: AISettings = {
             provider: (s.provider === 'openai' ? 'openai' : 'gemini'),
             apiKey: '',
-            model: s.model || (s.provider === 'openai' ? 'gpt-4o-mini' : 'gemini-3.7-flash'),
+            model:
+              (s.model && !(s.provider !== 'openai' && String(s.model).startsWith('gemini-3.')))
+                ? s.model
+                : (s.provider === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash'),
             baseUrl: s.base_url || '',
             autoExplain: s.auto_explain !== undefined ? Boolean(s.auto_explain) : true,
             useSharedAdminApi: Boolean(s.use_shared_admin_api),
@@ -820,7 +824,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ isOpen, onClos
                     type="text"
                     value={settings.model}
                     onChange={(e) => setSettings({ ...settings, model: e.target.value.trim() })}
-                    placeholder="Nhập mã model (vd: gemini-3.7-flash / gpt-4o-mini)"
+                    placeholder="Nhập mã model (vd: gemini-2.5-flash / gpt-4o-mini)"
                     className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-mono text-indigo-300 placeholder-slate-600 focus:border-blue-500 focus:outline-none"
                   />
                 </div>

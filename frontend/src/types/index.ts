@@ -123,6 +123,8 @@ export interface ExamInfo {
   shared_teachers_count?: number;
   duration_minutes: number;
   max_tab_violations: number;
+  shuffle_questions?: boolean;
+  shuffle_options?: boolean;
   part1_total_points?: number;
   part2_total_points?: number;
   total_points?: number;
@@ -196,6 +198,8 @@ export interface ExamStartPayload {
   session_id: number;
   is_preview?: boolean;
   start_time: string;
+  server_time?: string;
+  extra_time_minutes?: number;
   selected_branch: 'NONE' | 'CS' | 'ICT' | 'BOTH';
   violation_count: number;
 
@@ -249,6 +253,7 @@ export interface Part2SubitemDetail {
 export interface StudentAnswerDetail {
   id: number;
   question: number;
+  question_order_index?: number;
   question_content: string;
   question_code_snippet?: string;
   question_code_language?: string;
@@ -528,6 +533,67 @@ export interface ClassRoom {
 
 export interface ClassRoomDetail extends ClassRoom {
   students: User[];
+}
+
+export interface StudentExamTrackingCompleted {
+  exam_id: number;
+  exam_title: string;
+  exam_type: string;
+  duration_minutes: number;
+  max_scale: number;
+  best_score: number;
+  latest_score: number;
+  latest_session_id: number;
+  best_session_id: number;
+  latest_status: string;
+  attempts_used: number;
+  max_attempts: number;
+  submit_time: string | null;
+  violation_count: number;
+}
+
+export interface StudentExamTrackingInProgress {
+  exam_id: number;
+  exam_title: string;
+  exam_type: string;
+  duration_minutes: number;
+  session_id: number;
+  start_time: string | null;
+  violation_count: number;
+}
+
+export interface StudentExamTrackingNotStarted {
+  exam_id: number;
+  exam_title: string;
+  exam_type: string;
+  duration_minutes: number;
+  assigned_classes: string;
+  assigned_start_time: string | null;
+  assigned_end_time: string | null;
+  deadline_status: 'UPCOMING' | 'OPEN' | 'EXPIRED';
+}
+
+export interface StudentExamTrackingData {
+  student: {
+    id: number;
+    username: string;
+    full_name: string;
+    class_name: string;
+    enrolled_classes: string[];
+    student_id: string;
+    phone_number: string;
+  };
+  summary: {
+    total_assigned: number;
+    completed_count: number;
+    in_progress_count: number;
+    not_started_count: number;
+    completion_rate: number;
+    average_score: number;
+  };
+  completed_exams: StudentExamTrackingCompleted[];
+  in_progress_exams: StudentExamTrackingInProgress[];
+  not_started_exams: StudentExamTrackingNotStarted[];
 }
 
 

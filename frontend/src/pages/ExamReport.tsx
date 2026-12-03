@@ -5,6 +5,7 @@ import { ExamAnalyticsData, PerStudentScore } from '../types';
 import { SubmissionDonutChart } from '../components/exam/charts/SubmissionDonutChart';
 import { StudentScoreBarChart } from '../components/exam/charts/StudentScoreBarChart';
 import { QuestionBreakdownChart } from '../components/exam/charts/QuestionBreakdownChart';
+import { StudentExamTrackingModal } from '../components/exam/StudentExamTrackingModal';
 import { toast } from 'sonner';
 import {
   ArrowLeft,
@@ -27,6 +28,7 @@ import {
   XCircle,
   Clock,
   RefreshCw,
+  Copy,
 } from 'lucide-react';
 
 export const ExamReport: React.FC = () => {
@@ -37,12 +39,13 @@ export const ExamReport: React.FC = () => {
   const [error, setError] = useState('');
   const [selectedClass, setSelectedClass] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [showNotStarted, setShowNotStarted] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'COMPLETED' | 'NOT_STARTED' | 'IN_PROGRESS'>('ALL');
   const [sortBy, setSortBy] = useState<'score_desc' | 'score_asc' | 'name'>('score_desc');
   const [isReminding, setIsReminding] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isRegrading, setIsRegrading] = useState(false);
   const [showClassComparison, setShowClassComparison] = useState(false);
+  const [trackingStudent, setTrackingStudent] = useState<{ id: number; name: string } | null>(null);
 
   const fetchAnalytics = useCallback(async (classFilter?: string) => {
     if (!examId) return;
@@ -126,9 +129,13 @@ export const ExamReport: React.FC = () => {
       );
     }
 
-    // Show/hide not started
-    if (!showNotStarted) {
-      filtered = filtered.filter((s) => s.status !== 'NOT_STARTED');
+    // Filter by status
+    if (statusFilter === 'COMPLETED') {
+      filtered = filtered.filter((s) => s.status === 'SUBMITTED' || s.status === 'LOCKED_VIOLATION');
+    } else if (statusFilter === 'NOT_STARTED') {
+      filtered = filtered.filter((s) => s.status === 'NOT_STARTED');
+    } else if (statusFilter === 'IN_PROGRESS') {
+      filtered = filtered.filter((s) => s.status === 'IN_PROGRESS');
     }
 
     // Sort
@@ -148,6 +155,35 @@ export const ExamReport: React.FC = () => {
   };
 
   const filteredStudents = getFilteredStudents();
+
+  const statusCounts = React.useMemo(() => {
+    const list = data?.per_student_scores || [];
+    return {
+      all: list.length,
+      completed: list.filter((s) => s.status === 'SUBMITTED' || s.status === 'LOCKED_VIOLATION').length,
+      notStarted: list.filter((s) => s.status === 'NOT_STARTED').length,
+      inProgress: list.filter((s) => s.status === 'IN_PROGRESS').length,
+    };
+  }, [data?.per_student_scores]);
+
+  const handleCopyNotStarted = async () => {
+    const notStartedList = (data?.per_student_scores || []).filter((s) => s.status === 'NOT_STARTED');
+    if (notStartedList.length === 0) {
+      toast.info('Không có học sinh nào chưa làm bài.');
+      return;
+    }
+    const text = notStartedList
+      .map((s, idx) => `${idx + 1}. ${s.student_name} (${s.student_class})`)
+      .join('\n');
+    try {
+      await navigator.clipboard.writeText(
+        `Danh sách học sinh chưa làm bài "${data?.exam_title || ''}":\n${text}`
+      );
+      toast.success(`Đã sao chép ${notStartedList.length} học sinh chưa làm bài!`);
+    } catch {
+      toast.error('Không thể sao chép vào clipboard.');
+    }
+  };
 
   if (isLoading) {
     return (
@@ -318,18 +354,62 @@ export const ExamReport: React.FC = () => {
                 <option value="score_asc">Điểm thấp → cao</option>
                 <option value="name">Theo tên A-Z</option>
               </select>
-              {/* Toggle not started */}
-              <button
-                onClick={() => setShowNotStarted(!showNotStarted)}
-                className={`flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg border transition-colors ${
-                  showNotStarted
-                    ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
-                    : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
-                }`}
-              >
-                <Eye className="h-3 w-3" />
-                {showNotStarted ? 'Ẩn chưa làm' : 'Hiện chưa làm'}
-              </button>
+              {/* Status Filter Pills */}
+              <div className="flex items-center gap-1 bg-slate-950/70 p-1 rounded-lg border border-slate-800">
+                <button
+                  onClick={() => setStatusFilter('ALL')}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                    statusFilter === 'ALL'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Tất cả ({statusCounts.all})
+                </button>
+                <button
+                  onClick={() => setStatusFilter('COMPLETED')}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                    statusFilter === 'COMPLETED'
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Đã làm ({statusCounts.completed})
+                </button>
+                <button
+                  onClick={() => setStatusFilter('NOT_STARTED')}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                    statusFilter === 'NOT_STARTED'
+                      ? 'bg-rose-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Chưa làm ({statusCounts.notStarted})
+                </button>
+                {statusCounts.inProgress > 0 && (
+                  <button
+                    onClick={() => setStatusFilter('IN_PROGRESS')}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                      statusFilter === 'IN_PROGRESS'
+                        ? 'bg-amber-600 text-white'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Đang làm ({statusCounts.inProgress})
+                  </button>
+                )}
+              </div>
+
+              {statusCounts.notStarted > 0 && (
+                <button
+                  onClick={handleCopyNotStarted}
+                  title="Sao chép danh sách học sinh chưa làm để gửi nhắc nhở"
+                  className="flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg border bg-slate-800 border-slate-700 text-amber-300 hover:bg-slate-700 transition-colors"
+                >
+                  <Copy className="h-3 w-3" />
+                  Copy DS chưa làm
+                </button>
+              )}
             </div>
           </div>
 
@@ -352,7 +432,16 @@ export const ExamReport: React.FC = () => {
                 {filteredStudents.map((student, idx) => (
                   <tr key={student.student_id} className="hover:bg-slate-800/30">
                     <td className="py-2.5 font-mono text-slate-500">{idx + 1}</td>
-                    <td className="py-2.5 font-semibold text-white">{student.student_name}</td>
+                    <td className="py-2.5 font-semibold text-white">
+                      <button
+                        type="button"
+                        onClick={() => setTrackingStudent({ id: student.student_id, name: student.student_name })}
+                        className="text-left hover:text-blue-400 hover:underline transition-colors"
+                        title="Bấm để tra cứu tất cả bài đã làm / chưa làm của học sinh này"
+                      >
+                        {student.student_name}
+                      </button>
+                    </td>
                     <td className="py-2.5 text-slate-400">{student.student_class}</td>
                     <td className="py-2.5 text-center">{student.attempts_count}</td>
                     <td className="py-2.5 text-center font-bold">
@@ -594,6 +683,14 @@ export const ExamReport: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {trackingStudent && (
+        <StudentExamTrackingModal
+          studentId={trackingStudent.id}
+          studentNameHint={trackingStudent.name}
+          onClose={() => setTrackingStudent(null)}
+        />
+      )}
     </div>
   );
 };

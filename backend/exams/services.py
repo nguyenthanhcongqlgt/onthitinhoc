@@ -24,8 +24,8 @@ class ExamSecurityService:
         """
         seed_base = (session_id * 10007) + (user_id * 37)
 
-        # Get all questions
-        all_questions = list(exam.questions.prefetch_related('options').all())
+        # Get all questions in deterministic creation order
+        all_questions = list(exam.questions.prefetch_related('options').order_by('order_index', 'id'))
 
         part1_questions = [q for q in all_questions if q.part_type == Question.PartType.PART_I]
         part2_common_questions = [q for q in all_questions if q.part_type == Question.PartType.PART_II and q.branch == Question.Branch.COMMON]
@@ -39,7 +39,7 @@ class ExamSecurityService:
             part2_ict_questions = cls.shuffle_list_with_seed(part2_ict_questions, seed_base + 4)
 
         def serialize_question(q: Question, q_number: int, seed_offset: int) -> Dict[str, Any]:
-            options = list(q.options.all())
+            options = list(q.options.all().order_by('order_index', 'id'))
             if exam.shuffle_options:
                 options = cls.shuffle_list_with_seed(options, seed_base + seed_offset + q.id)
             

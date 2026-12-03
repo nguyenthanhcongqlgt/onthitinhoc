@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
+import { toast } from 'sonner';
 import { assessmentApi } from '../../services/api';
 import { LiveProctorData, ProctorCandidate } from '../../types';
+import { ConfirmModal } from '../common/ConfirmModal';
 import {
   Shield,
   Clock,
@@ -30,6 +32,15 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'IN_PROGRESS' | 'SUBMITTED' | 'LOCKED_VIOLATION'>('ALL');
   const [actionLoadingId, setActionLoadingId] = useState<number | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    isOpen: boolean;
+    title: string;
+    message: string;
+    isDestructive?: boolean;
+    onConfirm: () => void;
+  }>({ isOpen: false, title: '', message: '', onConfirm: () => {} });
+  const [extraTimeTarget, setExtraTimeTarget] = useState<ProctorCandidate | null>(null);
+  const [extraMinutesInput, setExtraMinutesInput] = useState<string>('5');
 
   const fetchLiveProctor = async () => {
     try {
@@ -50,48 +61,76 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
     return () => clearInterval(interval);
   }, [examId]);
 
-  const handleUnlock = async (candidate: ProctorCandidate) => {
-    if (!window.confirm(`Mở khóa cho thí sinh ${candidate.full_name}?`)) return;
-    setActionLoadingId(candidate.session_id);
+  const handleUnlock = (candidate: ProctorCandidate) => {
+    setConfirmState({
+      isOpen: true,
+      title: 'Mở khóa phiên thi',
+      message: `Mở khóa cho thí sinh ${candidate.full_name} để tiếp tục làm bài?`,
+      isDestructive: false,
+      onConfirm: async () => {
+        setConfirmState((prev) => ({ ...prev, isOpen: false }));
+        setActionLoadingId(candidate.session_id);
+        try {
+          await assessmentApi.controlSession(candidate.session_id, 'unlock');
+          toast.success(`Đã mở khóa cho thí sinh ${candidate.full_name}.`);
+          await fetchLiveProctor();
+        } catch (err: any) {
+          toast.error(err.response?.data?.detail || 'Mở khóa thất bại.');
+        } finally {
+          setActionLoadingId(null);
+        }
+      },
+    });
+  };
+
+  const handleAddExtraTime = (candidate: ProctorCandidate) => {
+    setExtraTimeTarget(candidate);
+    setExtraMinutesInput('5');
+  };
+
+  const handleConfirmExtraTime = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!extraTimeTarget) return;
+    const minutes = parseInt(extraMinutesInput, 10);
+    if (isNaN(minutes) || minutes <= 0) {
+      toast.error('Vui lòng nhập số phút hợp lệ (> 0).');
+      return;
+    }
+
+    const target = extraTimeTarget;
+    setExtraTimeTarget(null);
+    setActionLoadingId(target.session_id);
     try {
-      await assessmentApi.controlSession(candidate.session_id, 'unlock');
+      await assessmentApi.controlSession(target.session_id, 'add_extra_time', { minutes });
+      toast.success(`Đã cộng thêm ${minutes} phút cho thí sinh ${target.full_name}.`);
       await fetchLiveProctor();
     } catch (err: any) {
-      alert(err.response?.data?.detail || 'Mở khóa thất bại.');
+      toast.error(err.response?.data?.detail || 'Cộng thời gian thất bại.');
     } finally {
       setActionLoadingId(null);
     }
   };
 
-  const handleAddExtraTime = async (candidate: ProctorCandidate) => {
-    const minStr = window.prompt(`Cộng thêm bao nhiêu phút cho thí sinh ${candidate.full_name}?`, '5');
-    if (!minStr) return;
-    const minutes = parseInt(minStr, 10);
-    if (isNaN(minutes) || minutes <= 0) return;
-
-    setActionLoadingId(candidate.session_id);
-    try {
-      await assessmentApi.controlSession(candidate.session_id, 'add_extra_time', { minutes });
-      await fetchLiveProctor();
-    } catch (err: any) {
-      alert(err.response?.data?.detail || 'Cộng thời gian thất bại.');
-    } finally {
-      setActionLoadingId(null);
-    }
-  };
-
-  const handleForceSubmit = async (candidate: ProctorCandidate) => {
-    if (!window.confirm(`CƯỠNG CHẾ THU BÀI cho thí sinh ${candidate.full_name}?\nBài thi sẽ được chấm ngay lập tức với các đáp án hiện tại.`)) return;
-    setActionLoadingId(candidate.session_id);
-    try {
-      const res = await assessmentApi.controlSession(candidate.session_id, 'force_submit');
-      alert(res.message || 'Đã thu bài thành công.');
-      await fetchLiveProctor();
-    } catch (err: any) {
-      alert(err.response?.data?.detail || 'Thu bài thất bại.');
-    } finally {
-      setActionLoadingId(null);
-    }
+  const handleForceSubmit = (candidate: ProctorCandidate) => {
+    setConfirmState({
+      isOpen: true,
+      title: 'Cưỡng chế thu bài',
+      message: `Cưỡng chế thu bài cho thí sinh ${candidate.full_name}? Bài thi sẽ được chấm ngay lập tức với các đáp án hiện tại.`,
+      isDestructive: true,
+      onConfirm: async () => {
+        setConfirmState((prev) => ({ ...prev, isOpen: false }));
+        setActionLoadingId(candidate.session_id);
+        try {
+          const res = await assessmentApi.controlSession(candidate.session_id, 'force_submit');
+          toast.success(res.message || 'Đã thu bài thành công.');
+          await fetchLiveProctor();
+        } catch (err: any) {
+          toast.error(err.response?.data?.detail || 'Thu bài thất bại.');
+        } finally {
+          setActionLoadingId(null);
+        }
+      },
+    });
   };
 
   const filteredCandidates = (data?.candidates || []).filter((c) => {
@@ -325,6 +364,55 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
           )}
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={confirmState.isOpen}
+        title={confirmState.title}
+        message={confirmState.message}
+        isDestructive={confirmState.isDestructive}
+        onConfirm={confirmState.onConfirm}
+        onCancel={() => setConfirmState((prev) => ({ ...prev, isOpen: false }))}
+      />
+
+      {extraTimeTarget && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+          <form
+            onSubmit={handleConfirmExtraTime}
+            className="bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl max-w-sm w-full p-5 space-y-4"
+          >
+            <h4 className="text-base font-bold text-slate-100">
+              Cộng thêm thời gian
+            </h4>
+            <p className="text-xs text-slate-400">
+              Nhập số phút muốn cộng thêm cho thí sinh <strong className="text-slate-200">{extraTimeTarget.full_name}</strong>:
+            </p>
+            <input
+              type="number"
+              min={1}
+              max={120}
+              value={extraMinutesInput}
+              onChange={(e) => setExtraMinutesInput(e.target.value)}
+              autoFocus
+              className="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:border-amber-500 focus:outline-none"
+            />
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setExtraTimeTarget(null)}
+                className="px-4 py-2 rounded-xl border border-slate-700 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-xs font-bold text-white"
+              >
+                Xác nhận cộng
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

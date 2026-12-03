@@ -3,23 +3,32 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 interface UseAntiCheatOptions {
   enabled: boolean;
   maxViolations: number;
+  initialViolationCount?: number;
   onViolation: (type: string, details?: string) => void;
-  onMaxViolationsReached: () => void;
+  onMaxViolationsReached?: () => void;
 }
 
 export const useAntiCheat = ({
   enabled,
   maxViolations,
+  initialViolationCount = 0,
   onViolation,
   onMaxViolationsReached,
 }: UseAntiCheatOptions) => {
-  const [violationCount, setViolationCount] = useState<number>(0);
+  const [violationCount, setViolationCount] = useState<number>(initialViolationCount);
   const [showWarningModal, setShowWarningModal] = useState<boolean>(false);
   const [warningMessage, setWarningMessage] = useState<string>('');
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
-  const violationCountRef = useRef<number>(0);
-  violationCountRef.current = violationCount;
+  const violationCountRef = useRef<number>(initialViolationCount);
+  const lastViolationAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (initialViolationCount > violationCountRef.current) {
+      violationCountRef.current = initialViolationCount;
+      setViolationCount(initialViolationCount);
+    }
+  }, [initialViolationCount]);
 
   const playWarningBeep = () => {
     try {
@@ -35,6 +44,9 @@ export const useAntiCheat = ({
       gain.connect(audioCtx.destination);
       osc.start();
       osc.stop(audioCtx.currentTime + 0.35);
+      setTimeout(() => {
+        audioCtx.close().catch(() => {});
+      }, 500);
     } catch (e) {
       // Audio autoplay policy fallback
     }
@@ -44,15 +56,23 @@ export const useAntiCheat = ({
     (type: string, msg: string) => {
       if (!enabled) return;
 
+      // Cooldown 1.5s để tránh 1 thao tác Alt+Tab kích hoạt trùng lặp nhiều sự kiện (blur + visibilitychange + fullscreenchange)
+      const now = Date.now();
+      if (now - lastViolationAtRef.current < 1500) {
+        return;
+      }
+      lastViolationAtRef.current = now;
+
       playWarningBeep();
       const nextCount = violationCountRef.current + 1;
+      violationCountRef.current = nextCount;
       setViolationCount(nextCount);
       setWarningMessage(msg);
       setShowWarningModal(true);
 
       onViolation(type, msg);
 
-      if (nextCount >= maxViolations) {
+      if (nextCount >= maxViolations && onMaxViolationsReached) {
         onMaxViolationsReached();
       }
     },

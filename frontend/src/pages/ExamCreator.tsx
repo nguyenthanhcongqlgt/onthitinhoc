@@ -576,6 +576,8 @@ export const ExamCreator: React.FC = () => {
   const [part2Total, setPart2Total] = useState<number>(8);
   const [accessType, setAccessType] = useState<string>('PUBLIC');
   const [accessCode, setAccessCode] = useState<string>('');
+  const [shuffleQuestions, setShuffleQuestions] = useState<boolean>(false);
+  const [shuffleOptions, setShuffleOptions] = useState<boolean>(false);
 
   const totalPoints = Number((part1Total + part2Total).toFixed(2));
 
@@ -1658,6 +1660,8 @@ export const ExamCreator: React.FC = () => {
             if (examData.matrix_preset) setMatrixPreset(examData.matrix_preset);
             if (examData.access_type) setAccessType(examData.access_type);
             if (examData.access_code) setAccessCode(examData.access_code);
+            if (examData.shuffle_questions !== undefined) setShuffleQuestions(Boolean(examData.shuffle_questions));
+            if (examData.shuffle_options !== undefined) setShuffleOptions(Boolean(examData.shuffle_options));
             if (examData.part1_total_points !== undefined) setPart1Total(Number(examData.part1_total_points));
             if (examData.part2_total_points !== undefined) setPart2Total(Number(examData.part2_total_points));
             if (examData.folder) setSelectedFolderId(String(examData.folder));
@@ -1871,6 +1875,8 @@ export const ExamCreator: React.FC = () => {
         matrix_preset: matrixPreset,
         access_type: accessType,
         access_code: accessCode,
+        shuffle_questions: shuffleQuestions,
+        shuffle_options: shuffleOptions,
         part1_total_points: part1Total,
         part2_total_points: part2Total,
         total_points: totalPoints,
@@ -3136,6 +3142,33 @@ export const ExamCreator: React.FC = () => {
                     </button>
                   </div>
                 </div>
+              </div>
+
+              {/* Shuffle Settings */}
+              <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px]">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-300 select-none">
+                  <input
+                    type="checkbox"
+                    checked={shuffleQuestions}
+                    onChange={(e) => setShuffleQuestions(e.target.checked)}
+                    className="rounded border-slate-600 bg-slate-900 text-blue-500 focus:ring-0"
+                  />
+                  <span>Đảo thứ tự câu hỏi</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-300 select-none">
+                  <input
+                    type="checkbox"
+                    checked={shuffleOptions}
+                    onChange={(e) => setShuffleOptions(e.target.checked)}
+                    className="rounded border-slate-600 bg-slate-900 text-blue-500 focus:ring-0"
+                  />
+                  <span>Đảo thứ tự đáp án (A/B/C/D)</span>
+                </label>
+                {!shuffleQuestions && !shuffleOptions && (
+                  <span className="text-[10px] text-emerald-400/90">
+                    ✓ Giữ nguyên thứ tự câu & đáp án khi làm bài và chữa bài
+                  </span>
+                )}
               </div>
 
               {/* Point Allocation Config */}

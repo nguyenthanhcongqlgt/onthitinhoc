@@ -30,10 +30,7 @@ def seed():
     else:
         print("[i] Tai khoan Super Admin da ton tai.")
 
-    # 2. Đảm bảo chỉ duy nhất tài khoản Super Admin tồn tại, tự động xóa sạch tài khoản mẫu
-    deleted_count, _ = User.objects.filter(username__in=['gv_tinhoc', 'hsg_nam', 'hsg_linh']).delete()
-    if deleted_count > 0:
-        print(f"[-] Đã xóa {deleted_count} tài khoản mẫu cũ (gv_tinhoc, hsg_nam, hsg_linh), chỉ giữ duy nhất admin.")
+    # 2. Bảo toàn toàn bộ tài khoản người dùng hiện có (không xóa tài khoản học sinh/giáo viên)
 
     # 3. Tạo Đề thi Chuẩn HSG Tin học THPT Quất Lâm (thuộc quyền sở hữu của admin)
     exam_title = "DE KHAO SAT CHON DOI TUYEN HSG TIN HOC 2025 - THPT QUAT LAM"

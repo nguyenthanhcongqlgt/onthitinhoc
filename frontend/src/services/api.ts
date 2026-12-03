@@ -9,6 +9,7 @@ import {
   LiveProctorData,
   ExamAnalyticsData,
   StudentAnalyticsData,
+  StudentExamTrackingData,
   QuestionFeedback,
   ClassRoom,
   ClassRoomDetail,
@@ -425,6 +426,10 @@ export const assessmentApi = {
   },
   getStudentAnalytics: async (): Promise<StudentAnalyticsData> => {
     const res = await apiClient.get('/assessment/student-analytics/');
+    return res.data;
+  },
+  getStudentExamTracking: async (studentId: number): Promise<StudentExamTrackingData> => {
+    const res = await apiClient.get(`/assessment/students/${studentId}/exam-tracking/`);
     return res.data;
   },
   startExam: async (examId: number): Promise<ExamStartPayload> => {

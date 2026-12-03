@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ClassRoom, ClassRoomDetail, User } from '../../types';
 import { classApi } from '../../services/api';
+import { StudentExamTrackingModal } from '../exam/StudentExamTrackingModal';
 import {
   X,
   Users,
@@ -12,6 +13,7 @@ import {
   AlertCircle,
   GraduationCap,
   Sparkles,
+  BarChart3,
 } from 'lucide-react';
 
 interface ClassManagementModalProps {
@@ -32,6 +34,7 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
   const [copiedCode, setCopiedCode] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const [trackingStudent, setTrackingStudent] = useState<{ id: number; name: string } | null>(null);
 
   // Add Students Sub-modal / section
   const [showAddStudentModal, setShowAddStudentModal] = useState(false);
@@ -276,13 +279,28 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
                       </td>
                       <td className="px-4 py-3 text-slate-400">{student.class_name || '—'}</td>
                       <td className="px-4 py-3 text-right">
-                        <button
-                          onClick={() => handleRemoveStudent(student)}
-                          title="Xóa khỏi lớp học này"
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-red-500/20 hover:text-red-400 transition-colors"
-                        >
-                          <Trash2 size={15} />
-                        </button>
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            onClick={() =>
+                              setTrackingStudent({
+                                id: student.id,
+                                name: student.full_name || student.username,
+                              })
+                            }
+                            title="Tra cứu bài đã làm / chưa làm"
+                            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-blue-300 bg-blue-500/10 border border-blue-500/30 hover:bg-blue-500/20 transition-colors"
+                          >
+                            <BarChart3 size={13} />
+                            <span>Tiến độ</span>
+                          </button>
+                          <button
+                            onClick={() => handleRemoveStudent(student)}
+                            title="Xóa khỏi lớp học này"
+                            className="rounded-lg p-1.5 text-slate-400 hover:bg-red-500/20 hover:text-red-400 transition-colors"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -409,6 +427,14 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {trackingStudent && (
+        <StudentExamTrackingModal
+          studentId={trackingStudent.id}
+          studentNameHint={trackingStudent.name}
+          onClose={() => setTrackingStudent(null)}
+        />
       )}
     </div>
   );

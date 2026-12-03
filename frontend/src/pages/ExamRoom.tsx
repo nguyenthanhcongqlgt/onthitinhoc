@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
+import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
 import { assessmentApi, examsApi } from '../services/api';
 import { ExamStartPayload, QuestionMasked } from '../types';
@@ -100,6 +101,7 @@ export const ExamRoom: React.FC = () => {
 
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lastSyncTime, setLastSyncTime] = useState<Date | null>(null);
+  const [extraTimeMinutes, setExtraTimeMinutes] = useState<number>(0);
 
   // Dispute / Report Question Modal State
   const [disputeQuestion, setDisputeQuestion] = useState<{ id: number; number: number; content: string } | null>(null);
@@ -132,6 +134,7 @@ export const ExamRoom: React.FC = () => {
 
         const data = await assessmentApi.startExam(Number(examId));
         setPayload(data);
+        setExtraTimeMinutes(data.extra_time_minutes || 0);
         const isBoth = data.data.exam.branch_mode === 'BOTH' || data.selected_branch === 'BOTH';
         if (isBoth) {
           setSelectedBranch('BOTH');
@@ -218,12 +221,18 @@ export const ExamRoom: React.FC = () => {
     setIsSyncing(true);
     try {
       const { part1Answers: p1, part2Answers: p2, flaggedQuestions: fg, eliminatedOptions: el } = draftAnswersRef.current;
-      await assessmentApi.autoSaveDraft(payload.session_id, {
+      const res = await assessmentApi.autoSaveDraft(payload.session_id, {
         part1: p1,
         part2: p2,
         flagged: Array.from(fg),
         eliminated: el,
       });
+      if (typeof res?.extra_time_minutes === 'number' && res.extra_time_minutes !== extraTimeMinutes) {
+        if (res.extra_time_minutes > extraTimeMinutes) {
+          toast.info(`Giám thị vừa cộng thêm ${res.extra_time_minutes - extraTimeMinutes} phút làm bài cho bạn.`);
+        }
+        setExtraTimeMinutes(res.extra_time_minutes);
+      }
       setLastSyncTime(new Date());
     } catch (e) {
       console.warn('Server auto-save error:', e);
@@ -638,10 +647,6 @@ export const ExamRoom: React.FC = () => {
     [payload, isPreview, part1Answers, part2Answers, navigate]
   );
 
-  const handleMaxViolationsReached = useCallback(() => {
-    handleSubmitExam(true);
-  }, [handleSubmitExam]);
-
   const {
     violationCount,
     showWarningModal,
@@ -652,18 +657,19 @@ export const ExamRoom: React.FC = () => {
   } = useAntiCheat({
     enabled: hasStarted && !isPreview,
     maxViolations: payload?.max_tab_violations || 3,
+    initialViolationCount: payload?.violation_count || 0,
     onViolation: handleViolation,
-    onMaxViolationsReached: handleMaxViolationsReached,
   });
 
   exitFullscreenRef.current = exitFullscreen;
 
   // Countdown Timer
   const { formattedTime, isUrgent } = useExamTimer({
-    initialMinutes: payload?.data?.exam?.duration_minutes || 45,
+    initialMinutes: (payload?.data?.exam?.duration_minutes || 45) + extraTimeMinutes,
     startTimeIso: payload?.start_time || '',
+    serverTimeIso: payload?.server_time,
     onTimeUp: () => {
-      alert('Hết giờ làm bài! Hệ thống đang tự động thu bài của bạn.');
+      toast.warning('Hết giờ làm bài! Hệ thống đang tự động thu bài của bạn.');
       handleSubmitExam(true);
     },
   });

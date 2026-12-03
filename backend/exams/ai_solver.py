@@ -16,7 +16,7 @@ class AISolverEngine:
     """
 
     PROVIDER_DEFAULT_MODELS = {
-        'gemini': 'gemini-3.6-flash',
+        'gemini': 'gemini-2.5-flash',
         'openai': 'gpt-4o-mini',
         'deepseek': 'deepseek-chat',
         'claude': 'claude-3-7-sonnet-20250219',
@@ -25,12 +25,10 @@ class AISolverEngine:
 
     PROVIDER_FALLBACK_MODELS = {
         'gemini': [
-            'gemini-3.6-flash',       # Ưu tiên 1: Tốc độ cao, ổn định 100%, không bị 503
-            'gemini-3.5-flash-lite',  # Ưu tiên 2: Hạn mức khủng 500 RPD, 15 RPM, siêu tốc
-            'gemini-3.1-flash-lite',  # Dự phòng 500 RPD
-            'gemini-3.7-flash',       # Dự phòng khi Google hết quá tải
-            'gemini-3.5-flash',
-            'gemini-3.8-flash',
+            'gemini-2.5-flash',       # Ưu tiên 1: Nhanh, thông minh, ổn định trên Google Gemini API
+            'gemini-2.5-flash-lite',  # Ưu tiên 2: Siêu tốc, hạn mức cao
+            'gemini-2.0-flash',       # Dự phòng ổn định
+            'gemini-2.5-pro',         # Dự phòng suy luận sâu
         ],
         'openai': [
             'gpt-4o-mini',
@@ -69,7 +67,7 @@ class AISolverEngine:
         Tests whether the provided API key and provider configuration work.
         """
         provider = (provider or 'gemini').lower()
-        model = model or cls.PROVIDER_DEFAULT_MODELS.get(provider, 'gemini-3.7-flash')
+        model = model or cls.PROVIDER_DEFAULT_MODELS.get(provider, 'gemini-2.5-flash')
 
         test_prompt = "Hãy trả lời ngắn gọn đúng 1 từ: 'OK'."
 
@@ -145,7 +143,7 @@ Bạn CHỈ ĐƯỢC PHÉP trả về một object JSON (không chứa markdown)
 }}
 """
         provider = (provider or 'gemini').lower()
-        model = model or cls.PROVIDER_DEFAULT_MODELS.get(provider, 'gemini-3.7-flash')
+        model = model or cls.PROVIDER_DEFAULT_MODELS.get(provider, 'gemini-2.5-flash')
         
         try:
             raw_reply, _, _, _ = cls._call_provider_with_retry_and_fallback(
@@ -201,7 +199,7 @@ Bạn CHỈ ĐƯỢC PHÉP trả về một object JSON (không chứa markdown)
         and fallback model chain.
         """
         provider = (provider or 'gemini').lower()
-        model = model or cls.PROVIDER_DEFAULT_MODELS.get(provider, 'gemini-3.7-flash')
+        model = model or cls.PROVIDER_DEFAULT_MODELS.get(provider, 'gemini-2.5-flash')
 
         if not api_key:
             # Fallback to server env var if available
@@ -254,9 +252,8 @@ Bạn CHỈ ĐƯỢC PHÉP trả về một object JSON (không chứa markdown)
                 'results': []
             }
 
-        # Smart Batching: If <= 30 questions, solve in 1 single request to conserve daily quota (RPD).
-        # If > 30 questions, chunk into batches of 20-25 questions.
-        BATCH_SIZE = 25 if len(targets) > 30 else 30
+        # Smart Batching: keep batch size safe to avoid HTTP timeout or truncated JSON
+        BATCH_SIZE = 15 if include_explanations else 25
         target_batches = [targets[i:i + BATCH_SIZE] for i in range(0, len(targets), BATCH_SIZE)]
 
         all_parsed_results = []
@@ -383,6 +380,9 @@ HƯỚNG DẪN GIẢI QUYẾT:
         """
         provider = (provider or 'gemini').lower()
         primary_model = (model or cls.PROVIDER_DEFAULT_MODELS.get(provider, 'gemini-2.5-flash')).strip()
+        # Normalize non-existent gemini-3.* model names saved in old DB/localStorage configs
+        if provider == 'gemini' and not base_url and primary_model.startswith('gemini-3.'):
+            primary_model = 'gemini-2.5-flash'
 
         # Build ordered list of candidate models to try
         candidate_models = [primary_model]
@@ -463,7 +463,7 @@ HƯỚNG DẪN GIẢI QUYẾT:
         max_tokens: int = 4096
     ) -> str:
         headers = {'Content-Type': 'application/json'}
-        timeout = 25
+        timeout = 60
         api_key_clean = (api_key or '').strip()
 
         if provider == 'gemini':

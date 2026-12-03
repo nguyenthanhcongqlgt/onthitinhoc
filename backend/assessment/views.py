@@ -94,6 +94,8 @@ class StartExamSessionView(APIView):
         return Response({
             'session_id': session.id,
             'start_time': session.start_time,
+            'server_time': timezone.now(),
+            'extra_time_minutes': session.extra_time_minutes,
             'selected_branch': session.selected_branch,
             'violation_count': session.violation_count,
             'max_tab_violations': exam.max_tab_violations,
@@ -171,9 +173,15 @@ class LogViolationView(APIView):
             session.save()
             is_auto_locked = True
 
-            # Perform auto-grading on whatever was submitted
+            # Perform auto-grading on whatever was submitted (fallback to draft_answers)
             part1_submissions = request.data.get('part1_answers', [])
             part2_submissions = request.data.get('part2_answers', [])
+            if not part1_submissions and not part2_submissions and session.draft_answers:
+                draft = session.draft_answers or {}
+                p1_dict = draft.get('part1', {})
+                p2_dict = draft.get('part2', {})
+                part1_submissions = [{'question_id': int(qid), 'selected_option_id': opt_id} for qid, opt_id in p1_dict.items()]
+                part2_submissions = [{'question_id': int(qid), 'sub_answers': sub} for qid, sub in p2_dict.items()]
             if session.exam.branch_mode == Exam.BranchMode.BOTH or session.selected_branch == ExamSession.BranchSelected.BOTH:
                 selected_branch = ExamSession.BranchSelected.BOTH
             else:
@@ -212,12 +220,29 @@ class SubmitExamView(APIView):
         
         now = timezone.now()
         if now > session.start_time + max_duration + grace_period:
+            # Chấm tự động từ bản nháp để thí sinh không bị mất bài khi rớt mạng cuối giờ
+            if session.draft_answers:
+                draft = session.draft_answers or {}
+                p1_dict = draft.get('part1', {})
+                p2_dict = draft.get('part2', {})
+                p1_sub = [{'question_id': int(qid), 'selected_option_id': opt_id} for qid, opt_id in p1_dict.items()]
+                p2_sub = [{'question_id': int(qid), 'sub_answers': sub} for qid, sub in p2_dict.items()]
+                if session.exam.branch_mode == Exam.BranchMode.BOTH or session.selected_branch == ExamSession.BranchSelected.BOTH:
+                    timeout_branch = ExamSession.BranchSelected.BOTH
+                else:
+                    timeout_branch = session.selected_branch if session.selected_branch != 'NONE' else Question.Branch.CS
+                ScoringMatrixEngine.grade_exam_session(
+                    session=session,
+                    part1_submissions=p1_sub,
+                    part2_submissions=p2_sub,
+                    selected_branch=timeout_branch
+                )
             session.status = ExamSession.Status.LOCKED_VIOLATION
             session.is_locked = True
-            session.lock_reason = "Quá thời gian làm bài quy định (Phát hiện gian lận thời gian)."
+            session.lock_reason = "Quá thời gian làm bài quy định (Hệ thống tự động thu bài từ bản nháp)."
             session.submit_time = now
             session.save()
-            return Response({"detail": "Đã quá thời gian làm bài cho phép. Bài thi đã bị hệ thống khóa."}, status=status.HTTP_403_FORBIDDEN)
+            return Response({"detail": "Đã quá thời gian làm bài cho phép. Hệ thống đã khóa và ghi nhận bài từ bản nháp gần nhất."}, status=status.HTTP_403_FORBIDDEN)
 
         part1_submissions = request.data.get('part1_answers', [])
         part2_submissions = request.data.get('part2_answers', [])
@@ -245,10 +270,13 @@ class SubmitExamView(APIView):
         session.submit_time = timezone.now()
         session.save()
 
+        is_student = request.user.role == User.Role.STUDENT and not request.user.is_superuser
+        visible_results = results if (not is_student or session.exam.show_score_after_test) else None
+
         return Response({
             "message": "Nộp bài thi thành công!",
             "session_id": session.id,
-            "results": results
+            "results": visible_results
         })
 
 
@@ -311,12 +339,6 @@ class SimulateScoringView(APIView):
         exam = get_object_or_404(Exam, id=exam_id)
         part1_submissions = request.data.get('part1_answers', [])
         part2_submissions = request.data.get('part2_answers', [])
-        if not part1_submissions and not part2_submissions and session.draft_answers:
-            draft = session.draft_answers or {}
-            p1_dict = draft.get('part1', {})
-            p2_dict = draft.get('part2', {})
-            part1_submissions = [{'question_id': int(qid), 'selected_option_id': opt_id} for qid, opt_id in p1_dict.items()]
-            part2_submissions = [{'question_id': int(qid), 'sub_answers': sub} for qid, sub in p2_dict.items()]
         selected_branch = request.data.get('selected_branch', 'CS')
         custom_matrix = request.data.get('custom_matrix', None)
 
@@ -657,4 +679,148 @@ class ExamBroadcastView(APIView):
     def post(self, request, session_id):
         # Allow posting by session for convenience (maybe proctoring a single session? No, broadcasts are per sitting)
         return Response({"detail": "Please post to sitting broadcasts endpoint"}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class StudentExamTrackingView(APIView):
+    """
+    Teacher/Admin API to inspect a specific student's exam progress:
+    which assigned exams they have completed, are currently taking, or have not started yet.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, student_id):
+        if not (request.user.role in [User.Role.ADMIN, User.Role.TEACHER] or request.user.is_superuser):
+            return Response({"detail": "Chỉ có Giáo viên hoặc Super Admin mới có quyền tra cứu tiến độ học sinh."}, status=status.HTTP_403_FORBIDDEN)
+
+        student = get_object_or_404(
+            User.objects.prefetch_related('enrolled_classrooms'),
+            id=student_id,
+            role=User.Role.STUDENT
+        )
+
+        # Gather all class names the student belongs to
+        student_classes = set()
+        if student.class_name and student.class_name.strip():
+            student_classes.add(student.class_name.strip().lower())
+        enrolled_names = []
+        for cr in student.enrolled_classrooms.all():
+            if cr.name and cr.name.strip():
+                student_classes.add(cr.name.strip().lower())
+                enrolled_names.append(cr.name.strip())
+
+        from django.db.models import Q
+        exams_qs = Exam.objects.filter(is_active=True, is_assigned=True).order_by('-created_at')
+        if request.user.role == User.Role.TEACHER and not request.user.is_superuser:
+            exams_qs = exams_qs.filter(
+                Q(creator=request.user) |
+                Q(shared_teachers=request.user) |
+                Q(is_shared_with_all_teachers=True)
+            ).distinct()
+
+        applicable_exams = []
+        for ex in exams_qs:
+            if not ex.assigned_classes or not ex.assigned_classes.strip():
+                applicable_exams.append(ex)
+                continue
+            assigned_list = [c.strip().lower() for c in ex.assigned_classes.split(',') if c.strip()]
+            if 'toàn trường' in assigned_list or any(c in student_classes for c in assigned_list):
+                applicable_exams.append(ex)
+
+        sessions = ExamSession.objects.filter(
+            student=student,
+            exam__in=applicable_exams
+        ).order_by('-submit_time', '-start_time')
+
+        sessions_by_exam = {}
+        for s in sessions:
+            sessions_by_exam.setdefault(s.exam_id, []).append(s)
+
+        now = timezone.now()
+        completed_exams = []
+        in_progress_exams = []
+        not_started_exams = []
+
+        for ex in applicable_exams:
+            ex_sessions = sessions_by_exam.get(ex.id, [])
+            max_scale = float(ex.part1_total_points + ex.part2_total_points) or 20.0
+            finished = [s for s in ex_sessions if s.status in [ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]]
+            active_in_prog = [s for s in ex_sessions if s.status == ExamSession.Status.IN_PROGRESS]
+
+            if finished:
+                best_session = max(finished, key=lambda x: float(x.total_score))
+                latest_session = finished[0]
+                completed_exams.append({
+                    "exam_id": ex.id,
+                    "exam_title": ex.title,
+                    "exam_type": ex.exam_type,
+                    "duration_minutes": ex.duration_minutes,
+                    "max_scale": max_scale,
+                    "best_score": float(best_session.total_score),
+                    "latest_score": float(latest_session.total_score),
+                    "latest_session_id": latest_session.id,
+                    "best_session_id": best_session.id,
+                    "latest_status": latest_session.status,
+                    "attempts_used": len(finished),
+                    "max_attempts": ex.max_attempts,
+                    "submit_time": latest_session.submit_time.strftime('%d/%m/%Y %H:%M') if latest_session.submit_time else None,
+                    "violation_count": latest_session.violation_count,
+                })
+            elif active_in_prog:
+                curr = active_in_prog[0]
+                in_progress_exams.append({
+                    "exam_id": ex.id,
+                    "exam_title": ex.title,
+                    "exam_type": ex.exam_type,
+                    "duration_minutes": ex.duration_minutes,
+                    "session_id": curr.id,
+                    "start_time": curr.start_time.strftime('%d/%m/%Y %H:%M') if curr.start_time else None,
+                    "violation_count": curr.violation_count,
+                })
+            else:
+                if ex.assigned_start_time and now < ex.assigned_start_time:
+                    deadline_status = 'UPCOMING'
+                elif ex.assigned_end_time and now > ex.assigned_end_time:
+                    deadline_status = 'EXPIRED'
+                else:
+                    deadline_status = 'OPEN'
+
+                not_started_exams.append({
+                    "exam_id": ex.id,
+                    "exam_title": ex.title,
+                    "exam_type": ex.exam_type,
+                    "duration_minutes": ex.duration_minutes,
+                    "assigned_classes": ex.assigned_classes,
+                    "assigned_start_time": ex.assigned_start_time.strftime('%d/%m/%Y %H:%M') if ex.assigned_start_time else None,
+                    "assigned_end_time": ex.assigned_end_time.strftime('%d/%m/%Y %H:%M') if ex.assigned_end_time else None,
+                    "deadline_status": deadline_status,
+                })
+
+        total_assigned = len(applicable_exams)
+        completed_count = len(completed_exams)
+        avg_score = round(sum(e['latest_score'] for e in completed_exams) / completed_count, 2) if completed_count > 0 else 0.0
+        completion_rate = round((completed_count / total_assigned) * 100, 1) if total_assigned > 0 else 0.0
+
+        cls_display = student.class_name or (enrolled_names[0] if enrolled_names else 'Chưa phân lớp')
+        return Response({
+            "student": {
+                "id": student.id,
+                "username": student.username,
+                "full_name": student.full_name or student.username,
+                "class_name": cls_display,
+                "enrolled_classes": enrolled_names,
+                "student_id": student.student_id or student.username,
+                "phone_number": student.phone_number,
+            },
+            "summary": {
+                "total_assigned": total_assigned,
+                "completed_count": completed_count,
+                "in_progress_count": len(in_progress_exams),
+                "not_started_count": len(not_started_exams),
+                "completion_rate": completion_rate,
+                "average_score": avg_score,
+            },
+            "completed_exams": completed_exams,
+            "in_progress_exams": in_progress_exams,
+            "not_started_exams": not_started_exams,
+        })
 

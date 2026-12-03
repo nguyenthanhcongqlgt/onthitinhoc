@@ -23,6 +23,7 @@ const CreateBankQuestionModal = React.lazy(() => import('../components/bank/Crea
 const CreateFolderModal = React.lazy(() => import('../components/exam/CreateFolderModal').then(m => ({ default: m.CreateFolderModal })));
 const MoveExamModal = React.lazy(() => import('../components/exam/MoveExamModal').then(m => ({ default: m.MoveExamModal })));
 const TwoFactorModal = React.lazy(() => import('../components/common/TwoFactorModal').then(m => ({ default: m.TwoFactorModal })));
+const StudentExamTrackingModal = React.lazy(() => import('../components/exam/StudentExamTrackingModal').then(m => ({ default: m.StudentExamTrackingModal })));
 
 import { SystemStatsTab } from '../components/admin/SystemStatsTab';
 import { SittingsTab } from '../components/exam/SittingsTab';
@@ -105,6 +106,7 @@ export const TeacherDashboard: React.FC = () => {
   const [showBulkImportModal, setShowBulkImportModal] = useState<boolean>(false);
   const [resetPasswordTargetUser, setResetPasswordTargetUser] = useState<User | null>(null);
   const [editUserTarget, setEditUserTarget] = useState<User | null>(null);
+  const [trackingStudent, setTrackingStudent] = useState<{ id: number; name: string } | null>(null);
 
   // Question Feedbacks / Disputes state
   const [feedbacks, setFeedbacks] = useState<QuestionFeedback[]>([]);
@@ -2231,6 +2233,16 @@ export const TeacherDashboard: React.FC = () => {
                           </span>
                         </td>
                         <td className="px-5 py-4 text-right space-x-2">
+                          {u.role === 'STUDENT' && (
+                            <button
+                              onClick={() => setTrackingStudent({ id: u.id, name: u.full_name || u.username })}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-600/40 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 transition-all"
+                              title="Tra cứu các bài đã làm và chưa làm của học sinh"
+                            >
+                              <BarChart3 className="h-3 w-3" /> Tiến độ
+                            </button>
+                          )}
+
                           <button
                             onClick={() => setEditUserTarget(u)}
                             className="inline-flex items-center gap-1 rounded-lg border border-blue-600/40 bg-blue-500/10 px-2.5 py-1.5 text-xs font-semibold text-blue-300 hover:bg-blue-500/20 transition-all"
@@ -2455,6 +2467,17 @@ export const TeacherDashboard: React.FC = () => {
             onClose={() => setEditUserTarget(null)}
             onSuccess={fetchData}
           />
+        )}
+
+        {/* Student Exam Tracking Modal */}
+        {trackingStudent && (
+          <React.Suspense fallback={null}>
+            <StudentExamTrackingModal
+              studentId={trackingStudent.id}
+              studentNameHint={trackingStudent.name}
+              onClose={() => setTrackingStudent(null)}
+            />
+          </React.Suspense>
         )}
 
         {/* Review Feedback & Auto-Regrade Modal */}

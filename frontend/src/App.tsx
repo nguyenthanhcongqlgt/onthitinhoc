@@ -1,4 +1,4 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
@@ -6,25 +6,26 @@ import { Toaster } from 'sonner';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { CommandPalette } from './components/common/CommandPalette';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 
 const queryClient = new QueryClient();
 
 // Lazy load all pages for optimal code splitting & lightning-fast initial load
-const Home = lazy(() => import('./pages/Home').then(m => ({ default: m.Home })));
-const Login = lazy(() => import('./pages/Login').then(m => ({ default: m.Login })));
-const Register = lazy(() => import('./pages/Register').then(m => ({ default: m.Register })));
-const StudentDashboard = lazy(() => import('./pages/StudentDashboard').then(m => ({ default: m.StudentDashboard })));
-const ExamRoom = lazy(() => import('./pages/ExamRoom').then(m => ({ default: m.ExamRoom })));
-const ExamResult = lazy(() => import('./pages/ExamResult').then(m => ({ default: m.ExamResult })));
-const ExamReport = lazy(() => import('./pages/ExamReport').then(m => ({ default: m.ExamReport })));
-const TeacherDashboard = lazy(() => import('./pages/TeacherDashboard').then(m => ({ default: m.TeacherDashboard })));
-const ExamCreator = lazy(() => import('./pages/ExamCreator').then(m => ({ default: m.ExamCreator })));
-const CodePlayground = lazy(() => import('./pages/CodePlayground').then(m => ({ default: m.CodePlayground })));
-const ChangePassword = lazy(() => import('./pages/ChangePassword').then(m => ({ default: m.ChangePassword })));
-const QuestionBank = lazy(() => import('./pages/QuestionBank').then(m => ({ default: m.QuestionBank })));
-const AutoExamGenerator = lazy(() => import('./pages/AutoExamGenerator').then(m => ({ default: m.AutoExamGenerator })));
-const Forbidden = lazy(() => import('./pages/Forbidden').then(m => ({ default: m.Forbidden })));
-const NotFound = lazy(() => import('./pages/NotFound').then(m => ({ default: m.NotFound })));
+const Home = lazyWithRetry(() => import('./pages/Home').then(m => ({ default: m.Home })));
+const Login = lazyWithRetry(() => import('./pages/Login').then(m => ({ default: m.Login })));
+const Register = lazyWithRetry(() => import('./pages/Register').then(m => ({ default: m.Register })));
+const StudentDashboard = lazyWithRetry(() => import('./pages/StudentDashboard').then(m => ({ default: m.StudentDashboard })));
+const ExamRoom = lazyWithRetry(() => import('./pages/ExamRoom').then(m => ({ default: m.ExamRoom })));
+const ExamResult = lazyWithRetry(() => import('./pages/ExamResult').then(m => ({ default: m.ExamResult })));
+const ExamReport = lazyWithRetry(() => import('./pages/ExamReport').then(m => ({ default: m.ExamReport })));
+const TeacherDashboard = lazyWithRetry(() => import('./pages/TeacherDashboard').then(m => ({ default: m.TeacherDashboard })));
+const ExamCreator = lazyWithRetry(() => import('./pages/ExamCreator').then(m => ({ default: m.ExamCreator })));
+const CodePlayground = lazyWithRetry(() => import('./pages/CodePlayground').then(m => ({ default: m.CodePlayground })));
+const ChangePassword = lazyWithRetry(() => import('./pages/ChangePassword').then(m => ({ default: m.ChangePassword })));
+const QuestionBank = lazyWithRetry(() => import('./pages/QuestionBank').then(m => ({ default: m.QuestionBank })));
+const AutoExamGenerator = lazyWithRetry(() => import('./pages/AutoExamGenerator').then(m => ({ default: m.AutoExamGenerator })));
+const Forbidden = lazyWithRetry(() => import('./pages/Forbidden').then(m => ({ default: m.Forbidden })));
+const NotFound = lazyWithRetry(() => import('./pages/NotFound').then(m => ({ default: m.NotFound })));
 
 const PageLoadingSpinner: React.FC = () => (
   <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center text-slate-300">
@@ -37,7 +38,7 @@ const ProtectedRoute: React.FC<{
   children: React.ReactNode;
   allowedRoles?: Array<'ADMIN' | 'TEACHER' | 'STUDENT'>;
 }> = ({ children, allowedRoles }) => {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, logout } = useAuth();
 
   if (isLoading) {
     return (
@@ -62,7 +63,7 @@ const ProtectedRoute: React.FC<{
             Tài khoản Giáo viên của bạn đang chờ Super Admin phê duyệt. Vui lòng thử lại sau.
           </p>
           <button
-            onClick={() => { localStorage.clear(); window.location.href = '/login'; }}
+            onClick={() => { logout(); window.location.href = '/login'; }}
             className="px-6 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-lg font-medium transition-all"
           >
             Đăng xuất
@@ -82,7 +83,7 @@ const ProtectedRoute: React.FC<{
             Tài khoản của bạn đã bị từ chối truy cập. Vui lòng liên hệ Admin để biết thêm chi tiết.
           </p>
           <button
-            onClick={() => { localStorage.clear(); window.location.href = '/login'; }}
+            onClick={() => { logout(); window.location.href = '/login'; }}
             className="px-6 py-2 bg-red-600 hover:bg-red-500 text-white rounded-lg font-medium transition-all"
           >
             Đăng xuất

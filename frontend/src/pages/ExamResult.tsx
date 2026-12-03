@@ -466,8 +466,9 @@ export const ExamResult: React.FC = () => {
             ) : (
             <div className="space-y-4">
               {filteredAnswers.map((ans) => {
-                const originalIdx = allAnswers.findIndex((item) => item.id === ans.id);
-                const displayNumber = originalIdx >= 0 ? originalIdx + 1 : 1;
+                const samePartAnswers = allAnswers.filter((item) => item.question_part === ans.question_part);
+                const partIdx = samePartAnswers.findIndex((item) => item.id === ans.id);
+                const displayNumber = ans.question_order_index || (partIdx >= 0 ? partIdx + 1 : 1);
                 const scoreKnown = ans.score_awarded !== null && ans.score_awarded !== undefined;
 
                 return (

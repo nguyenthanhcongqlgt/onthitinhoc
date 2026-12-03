@@ -321,14 +321,20 @@ class ExamViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['get'])
     def export_docx(self, request, pk=None):
+        from urllib.parse import quote
         from django.http import HttpResponse
         from .template_generator import generate_exam_docx
 
         exam = self.get_object()
         buffer = generate_exam_docx(exam)
-        
-        response = HttpResponse(buffer.getvalue(), content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-        response['Content-Disposition'] = f'attachment; filename="exam.docx"'
+
+        safe_title = (exam.title or f"De_thi_{exam.id}").strip()
+        encoded_name = quote(f"{safe_title}.docx")
+        response = HttpResponse(
+            buffer.getvalue(),
+            content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        )
+        response['Content-Disposition'] = f'attachment; filename="exam_{exam.id}.docx"; filename*=UTF-8\'\'{encoded_name}'
         return response
 
 
@@ -785,6 +791,8 @@ class ImportDocxExamView(APIView):
         duration_minutes = int(request.data.get('duration_minutes') or exam_meta.get('duration_minutes') or default_duration)
         access_type = request.data.get('access_type', Exam.AccessType.PUBLIC)
         access_code = request.data.get('access_code', '')
+        shuffle_questions = bool(request.data.get('shuffle_questions', False))
+        shuffle_options = bool(request.data.get('shuffle_options', False))
         # L2: Kiểm tra None thay vì dùng or (giá trị 0 là falsy, bị ghi đè sai)
         p1_val = request.data.get('part1_total_points')
         part1_total_points = float(p1_val) if p1_val not in [None, ''] else float(exam_meta.get('part1_total_points', 12.0))
@@ -838,6 +846,8 @@ class ImportDocxExamView(APIView):
                 exam.duration_minutes = duration_minutes
                 exam.matrix_preset = matrix_preset
                 exam.access_type = access_type
+                exam.shuffle_questions = shuffle_questions
+                exam.shuffle_options = shuffle_options
                 exam.part1_total_points = part1_total_points
                 exam.part2_total_points = part2_total_points
                 exam.total_points = total_points
@@ -866,6 +876,8 @@ class ImportDocxExamView(APIView):
                     matrix_preset=matrix_preset,
                     access_type=access_type,
                     access_code=access_code,
+                    shuffle_questions=shuffle_questions,
+                    shuffle_options=shuffle_options,
                     part1_total_points=part1_total_points,
                     part2_total_points=part2_total_points,
                     total_points=total_points,
@@ -1008,7 +1020,7 @@ class DownloadDocxTemplateView(APIView):
 
 
 class UploadExamImageView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [IsTeacherOrAdmin]
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request):
@@ -1084,7 +1096,7 @@ class AISettingsView(APIView):
         is_granted_shared_access = False
         admin_has_api = False
         admin_provider = 'gemini'
-        admin_model = 'gemini-3.7-flash'
+        admin_model = 'gemini-2.5-flash'
 
         if admin_setting:
             admin_has_api = bool(admin_setting.get_api_key())
@@ -1455,9 +1467,16 @@ class ExamAnalyticsView(APIView):
                     class_set.add(cr.name.strip())
 
         if exam.assigned_classes and exam.assigned_classes.strip():
-            for c in exam.assigned_classes.split(','):
-                c_clean = c.strip()
-                if c_clean and c_clean.lower() != 'toàn trường':
+            assigned_raw = [c.strip() for c in exam.assigned_classes.split(',') if c.strip()]
+            if any(c.lower() == 'toàn trường' for c in assigned_raw):
+                for cls_val in User.objects.filter(role=User.Role.STUDENT, status=User.Status.ACTIVE).exclude(class_name='').values_list('class_name', flat=True).distinct():
+                    if cls_val and cls_val.strip():
+                        class_set.add(cls_val.strip())
+                for cr_name in ClassRoom.objects.values_list('name', flat=True).distinct():
+                    if cr_name and cr_name.strip():
+                        class_set.add(cr_name.strip())
+            else:
+                for c_clean in assigned_raw:
                     class_set.add(c_clean)
 
         available_classes = sorted(list(class_set))
@@ -1510,9 +1529,88 @@ class ExamAnalyticsView(APIView):
                     "pass_rate": pass_rate
                 })
 
-        # 4. Handle empty filtered sessions
+        # Helper: lấy queryset học sinh được giao đề (có áp dụng lọc lớp nếu selected_class != 'ALL')
+        def get_assigned_students_qs():
+            from django.db.models import Q
+            if not (exam.assigned_classes and exam.assigned_classes.strip()):
+                return User.objects.none()
+            assigned_list = [c.strip() for c in exam.assigned_classes.split(',') if c.strip()]
+            if any(c.lower() == 'toàn trường' for c in assigned_list):
+                qs = User.objects.filter(role=User.Role.STUDENT, status=User.Status.ACTIVE)
+            else:
+                q_assign = Q()
+                for c in assigned_list:
+                    q_assign |= Q(class_name__iexact=c) | Q(enrolled_classrooms__name__iexact=c)
+                qs = User.objects.filter(q_assign, role=User.Role.STUDENT, status=User.Status.ACTIVE).distinct()
+
+            if selected_class != 'ALL':
+                qs = qs.filter(
+                    Q(class_name__iexact=selected_class) |
+                    Q(enrolled_classrooms__name__iexact=selected_class)
+                ).distinct()
+            return qs.prefetch_related('enrolled_classrooms')
+
+        def build_pending_students_entries(submitted_ids_set):
+            entries = []
+            # Lấy thêm các phiên đang làm bài (IN_PROGRESS)
+            in_prog_qs = ExamSession.objects.filter(
+                exam=exam,
+                status=ExamSession.Status.IN_PROGRESS
+            ).select_related('student').prefetch_related('student__enrolled_classrooms')
+            if selected_class != 'ALL':
+                in_prog_qs = in_prog_qs.filter(
+                    models.Q(student__class_name__iexact=selected_class) |
+                    models.Q(student__enrolled_classrooms__name__iexact=selected_class)
+                ).distinct()
+
+            in_prog_map = {s.student_id: s for s in in_prog_qs}
+
+            for stu_id, s in in_prog_map.items():
+                if stu_id in submitted_ids_set:
+                    continue
+                submitted_ids_set.add(stu_id)
+                enrolled_first = s.student.enrolled_classrooms.first()
+                cls_display = s.student.class_name or (enrolled_first.name if enrolled_first else 'Chưa phân lớp')
+                entries.append({
+                    "session_id": s.id,
+                    "student_id": s.student_id,
+                    "student_name": s.student.full_name or s.student.username,
+                    "student_class": cls_display,
+                    "total_score": None,
+                    "percentage": None,
+                    "attempts_count": ExamSession.objects.filter(exam=exam, student_id=stu_id).count(),
+                    "status": "IN_PROGRESS",
+                    "submit_time": None,
+                    "violation_count": s.violation_count,
+                    "grade_classification": None,
+                    "grade_classification_display": "Đang làm bài"
+                })
+
+            assigned_qs = get_assigned_students_qs()
+            for student in assigned_qs:
+                if student.id not in submitted_ids_set:
+                    enrolled_first = student.enrolled_classrooms.first()
+                    cls_display = student.class_name or (enrolled_first.name if enrolled_first else 'Chưa phân lớp')
+                    entries.append({
+                        "session_id": None,
+                        "student_id": student.id,
+                        "student_name": student.full_name or student.username,
+                        "student_class": cls_display,
+                        "total_score": None,
+                        "percentage": None,
+                        "attempts_count": 0,
+                        "status": "NOT_STARTED",
+                        "submit_time": None,
+                        "violation_count": 0,
+                        "grade_classification": None,
+                        "grade_classification_display": "Chưa làm"
+                    })
+            return entries, assigned_qs.count()
+
+        # 4. Handle empty filtered sessions (vẫn trả về danh sách học sinh Đang làm / Chưa làm)
         total_submissions = sessions.count()
         if total_submissions == 0:
+            pending_entries, assigned_count = build_pending_students_entries(set())
             return Response({
                 "exam_id": exam.id,
                 "exam_title": exam.title,
@@ -1528,8 +1626,8 @@ class ExamAnalyticsView(APIView):
                 "selected_class": selected_class,
                 "class_student_results": [],
                 "classes_comparison": classes_comparison,
-                "submission_rate": {"submitted": 0, "total_assigned": 0, "percentage": 0.0},
-                "per_student_scores": [],
+                "submission_rate": {"submitted": 0, "total_assigned": assigned_count, "percentage": 0.0},
+                "per_student_scores": pending_entries,
                 "per_question_breakdown": []
             })
 
@@ -1718,36 +1816,12 @@ class ExamAnalyticsView(APIView):
                 "grade_classification_display": sr['grade_classification_display']
             })
 
-        # Add not-started students
-        if exam.assigned_classes and exam.assigned_classes.strip():
-            assigned_class_list_2 = [c.strip() for c in exam.assigned_classes.split(',') if c.strip()]
-            if any(c.lower() == 'toàn trường' for c in assigned_class_list_2):
-                all_assigned = User.objects.filter(role=User.Role.STUDENT, status=User.Status.ACTIVE)
-            else:
-                from django.db.models import Q
-                q2 = Q()
-                for c in assigned_class_list_2:
-                    q2 |= Q(class_name__iexact=c) | Q(enrolled_classrooms__name__iexact=c)
-                all_assigned = User.objects.filter(q2, role=User.Role.STUDENT, status=User.Status.ACTIVE).distinct()
-            
-            for student in all_assigned:
-                if student.id not in submitted_student_ids:
-                    enrolled_first = student.enrolled_classrooms.first()
-                    cls_display = student.class_name or (enrolled_first.name if enrolled_first else 'Chưa phân lớp')
-                    per_student_scores.append({
-                        "session_id": None,
-                        "student_id": student.id,
-                        "student_name": student.full_name or student.username,
-                        "student_class": cls_display,
-                        "total_score": None,
-                        "percentage": None,
-                        "attempts_count": 0,
-                        "status": "NOT_STARTED",
-                        "submit_time": None,
-                        "violation_count": 0,
-                        "grade_classification": None,
-                        "grade_classification_display": "Chưa làm"
-                    })
+        # Add in-progress and not-started students (filtered by selected_class)
+        pending_entries, assigned_qs_count = build_pending_students_entries(submitted_student_ids)
+        per_student_scores.extend(pending_entries)
+        if selected_class != 'ALL' and assigned_qs_count > 0:
+            submission_rate['total_assigned'] = max(assigned_qs_count, total_submissions)
+            submission_rate['percentage'] = round((total_submissions / max(submission_rate['total_assigned'], 1)) * 100, 2)
 
         # --- Per Question Breakdown ---
         per_question_breakdown = []

@@ -312,6 +312,9 @@ class SystemStatsView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
+        if not (request.user.is_superuser or request.user.role in [User.Role.ADMIN, User.Role.TEACHER]):
+            return Response({"detail": "Chỉ có Giáo viên hoặc Super Admin mới có quyền xem thống kê hệ thống."}, status=status.HTTP_403_FORBIDDEN)
+
         from exams.models import Exam, Question
         from assessment.models import ExamSession
         from django.db.models import Avg, Count
@@ -553,8 +556,11 @@ class TwoFactorVerifyLoginView(APIView):
         is_valid = False
 
         if secret:
-            totp = pyotp.TOTP(secret)
-            is_valid = totp.verify(code, valid_window=1)
+            try:
+                totp = pyotp.TOTP(secret)
+                is_valid = totp.verify(code, valid_window=1)
+            except Exception:
+                is_valid = False
 
         # 2. Nếu không đúng TOTP, kiểm tra xem có khớp mã khôi phục dự phòng không
         used_backup = False

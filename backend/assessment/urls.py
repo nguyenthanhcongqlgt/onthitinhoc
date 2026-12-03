@@ -12,7 +12,8 @@ from .views import (
     SessionControlView,
     AutoSaveDraftView,
     StudentAnalyticsView,
-    ExamBroadcastView
+    ExamBroadcastView,
+    StudentExamTrackingView
 )
 
 urlpatterns = [
@@ -29,5 +30,6 @@ urlpatterns = [
     path('sessions/<int:pk>/', ExamSessionDetailView.as_view(), name='session_detail'),
     path('sessions/<int:session_id>/broadcasts/', ExamBroadcastView.as_view(), name='session_broadcasts'),
     path('student-analytics/', StudentAnalyticsView.as_view(), name='student_analytics'),
+    path('students/<int:student_id>/exam-tracking/', StudentExamTrackingView.as_view(), name='student_exam_tracking'),
 ]
 
