@@ -183,109 +183,200 @@ export const ExamResult: React.FC = () => {
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
-              {/* Total Score */}
-              <div className="text-center md:text-left space-y-1">
-                <span className="inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wider text-blue-400">
-                  <Award className="h-4 w-4" /> Tổng Điểm Đạt Được
-                </span>
-                <div className="flex items-baseline justify-center md:justify-start gap-2">
-                  <span className="font-mono text-5xl sm:text-6xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-indigo-300 to-purple-400">
-                    {session.total_score}
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
+                {/* Total Score */}
+                <div className="text-center md:text-left space-y-1.5">
+                  <span className="inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wider text-blue-400">
+                    <Award className="h-4 w-4" /> Tổng Điểm Đạt Được
                   </span>
-                  <span className="text-sm font-semibold text-slate-400">/ {session.exam_total_points ?? '20.00'} điểm</span>
-                </div>
-                <p className="text-xs text-slate-400">
-                  Trạng thái: <strong className="text-slate-200">{session.status_display}</strong>
-                </p>
-              </div>
-
-              {/* Part Breakdown */}
-              <div className="grid grid-cols-2 gap-3 col-span-2">
-                <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
-                  <div className="text-[11px] font-bold uppercase text-blue-400 mb-1">
-                    Phần I: Trắc nghiệm
+                  <div className="flex items-baseline justify-center md:justify-start gap-2">
+                    <span className="font-mono text-5xl sm:text-6xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-indigo-300 to-purple-400">
+                      {session.total_score}
+                    </span>
+                    <span className="text-sm font-semibold text-slate-400">/ {session.exam_total_points ?? '20.00'} điểm</span>
                   </div>
-                  <div className="font-mono text-2xl font-bold text-white">
-                    {session.part1_score} <span className="text-sm text-slate-400 font-normal">/ {session.exam_part1_total_points ?? '12.00'}đ</span>
-                  </div>
-                  <div className="text-xs text-slate-400 mt-1">
-                    Đúng {session.part1_correct_count} câu
-                  </div>
+                  <p className="text-xs text-slate-400">
+                    Trạng thái: <strong className="text-slate-200">{session.status_display}</strong>
+                  </p>
                 </div>
 
-                <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
-                  <div className="text-[11px] font-bold uppercase text-indigo-400 mb-1">
-                    Phần II: Đúng / Sai ({session.selected_branch === 'BOTH' ? 'Cả CS & ICT' : session.selected_branch})
-                  </div>
-                  <div className="font-mono text-2xl font-bold text-white">
-                    {session.part2_score} <span className="text-sm text-slate-400 font-normal">/ {session.exam_part2_total_points ?? '8.00'}đ</span>
-                  </div>
-                  <div className="text-xs text-slate-400 mt-1">
-                    Đúng {session.part2_correct_subitems_count} ý
-                  </div>
-                </div>
+                {/* Part Breakdown */}
+                {session.section_summary ? (() => {
+                  const ss = session.section_summary;
+                  const eff = ss.conclusion.effective_branch;
 
-                {session.branch_breakdown && (
-                  <div className="col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                    <div
-                      className={`rounded-2xl border p-3.5 ${
-                        session.branch_breakdown.best_branch === 'CS'
-                          ? 'border-emerald-500/40 bg-emerald-950/20'
-                          : 'border-slate-800 bg-slate-900/60'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="text-[11px] font-bold uppercase text-cyan-300">
-                          Hướng 1: Phần I + Chung + CS
-                        </span>
-                        {session.branch_breakdown.best_branch === 'CS' && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                            Cao nhất
+                  const renderBranchCard = (
+                    label: string,
+                    accentClass: string,
+                    brKey: 'CS' | 'ICT',
+                    item: NonNullable<typeof ss.part2_cs>
+                  ) => {
+                    if (item.status === 'NO_QUESTIONS' || item.total_questions === 0) return null;
+                    const isUsed = eff === brKey;
+                    const isSkipped = item.status === 'SKIPPED';
+                    const isNotSelected = item.status === 'NOT_SELECTED';
+                    return (
+                      <div
+                        className={`rounded-2xl border p-4 ${
+                          isUsed
+                            ? 'border-emerald-500/40 bg-emerald-950/20'
+                            : isSkipped || isNotSelected
+                            ? 'border-slate-800/80 bg-slate-900/40 opacity-85'
+                            : 'border-slate-800 bg-slate-900/80'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span className={`text-[11px] font-bold uppercase ${accentClass}`}>
+                            {label}
                           </span>
+                          {isUsed ? (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                              Tính điểm
+                            </span>
+                          ) : isSkipped ? (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                              Không làm
+                            </span>
+                          ) : isNotSelected ? (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
+                              Không chọn
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
+                              Không lấy (thấp hơn)
+                            </span>
+                          )}
+                        </div>
+
+                        {isNotSelected ? (
+                          <>
+                            <div className="font-mono text-lg font-bold text-slate-400">Không thi</div>
+                            <div className="text-xs text-slate-500 mt-1">
+                              {item.total_questions} câu ({item.total_subitems} ý) • Không tính vào điểm
+                            </div>
+                          </>
+                        ) : isSkipped ? (
+                          <>
+                            <div className="font-mono text-2xl font-bold text-slate-400">
+                              0.00 <span className="text-sm font-normal">/ {item.max_score.toFixed(2)}đ</span>
+                            </div>
+                            <div className="text-xs text-rose-300/90 mt-1">
+                              Bỏ trống 0/{item.total_questions} câu • Không tính vào điểm
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="font-mono text-2xl font-bold text-white">
+                              {item.score.toFixed(2)}{' '}
+                              <span className="text-sm text-slate-400 font-normal">/ {item.max_score.toFixed(2)}đ</span>
+                            </div>
+                            <div className="text-xs text-slate-300 mt-1">
+                              Đúng trọn <strong className="text-white">{item.full_correct_questions}/{item.total_questions}</strong> câu •{' '}
+                              <strong className="text-white">{item.correct_subitems}/{item.total_subitems}</strong> ý
+                            </div>
+                          </>
                         )}
                       </div>
-                      <div className="font-mono text-xl font-extrabold text-white">
-                        {session.branch_breakdown.cs.total_score.toFixed(2)}{' '}
-                        <span className="text-xs text-slate-400 font-normal">
-                          / {session.exam_total_points ?? '20.00'}đ
-                        </span>
+                    );
+                  };
+
+                  return (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 col-span-2">
+                      {/* Part 1 */}
+                      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span className="text-[11px] font-bold uppercase text-blue-400">
+                            Phần I: Trắc nghiệm
+                          </span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30">
+                            Tính điểm
+                          </span>
+                        </div>
+                        <div className="font-mono text-2xl font-bold text-white">
+                          {ss.part1.score.toFixed(2)}{' '}
+                          <span className="text-sm text-slate-400 font-normal">/ {ss.part1.max_score.toFixed(2)}đ</span>
+                        </div>
+                        <div className="text-xs text-slate-300 mt-1">
+                          Đúng <strong className="text-white">{ss.part1.correct_questions}/{ss.part1.total_questions}</strong> câu
+                          {ss.part1.answered_questions < ss.part1.total_questions && (
+                            <span className="text-amber-300 ml-1">
+                              (Đã làm {ss.part1.answered_questions}/{ss.part1.total_questions})
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <div className="text-[11px] text-slate-400 mt-0.5">
-                        Phần II (Chung + CS): <strong className="text-slate-200">{session.branch_breakdown.cs.part2_score.toFixed(2)}đ</strong> ({session.branch_breakdown.cs.correct_subitems} ý đúng)
+
+                      {/* Part 2 Common */}
+                      {ss.part2_common.total_questions > 0 && (
+                        <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <span className="text-[11px] font-bold uppercase text-indigo-400">
+                              Phần II: Phần Chung
+                            </span>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                              Tính điểm
+                            </span>
+                          </div>
+                          <div className="font-mono text-2xl font-bold text-white">
+                            {ss.part2_common.score.toFixed(2)}{' '}
+                            <span className="text-sm text-slate-400 font-normal">/ {ss.part2_common.max_score.toFixed(2)}đ</span>
+                          </div>
+                          <div className="text-xs text-slate-300 mt-1">
+                            Đúng trọn <strong className="text-white">{ss.part2_common.full_correct_questions}/{ss.part2_common.total_questions}</strong> câu •{' '}
+                            <strong className="text-white">{ss.part2_common.correct_subitems}/{ss.part2_common.total_subitems}</strong> ý
+                          </div>
+                        </div>
+                      )}
+
+                      {renderBranchCard('Phần II: Nhánh CS (KHMT)', 'text-cyan-300', 'CS', ss.part2_cs)}
+                      {renderBranchCard('Phần II: Nhánh ICT (THƯD)', 'text-purple-300', 'ICT', ss.part2_ict)}
+                    </div>
+                  );
+                })() : (
+                  <div className="grid grid-cols-2 gap-3 col-span-2">
+                    <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+                      <div className="text-[11px] font-bold uppercase text-blue-400 mb-1">
+                        Phần I: Trắc nghiệm
+                      </div>
+                      <div className="font-mono text-2xl font-bold text-white">
+                        {session.part1_score} <span className="text-sm text-slate-400 font-normal">/ {session.exam_part1_total_points ?? '12.00'}đ</span>
+                      </div>
+                      <div className="text-xs text-slate-400 mt-1">
+                        Đúng {session.part1_correct_count} câu
                       </div>
                     </div>
 
-                    <div
-                      className={`rounded-2xl border p-3.5 ${
-                        session.branch_breakdown.best_branch === 'ICT'
-                          ? 'border-emerald-500/40 bg-emerald-950/20'
-                          : 'border-slate-800 bg-slate-900/60'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="text-[11px] font-bold uppercase text-purple-300">
-                          Hướng 2: Phần I + Chung + ICT
-                        </span>
-                        {session.branch_breakdown.best_branch === 'ICT' && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                            Cao nhất
-                          </span>
-                        )}
+                    <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+                      <div className="text-[11px] font-bold uppercase text-indigo-400 mb-1">
+                        Phần II: Đúng / Sai ({session.selected_branch === 'BOTH' ? 'Cả CS & ICT' : session.selected_branch === 'NONE' ? 'Chưa chọn nhánh' : session.selected_branch})
                       </div>
-                      <div className="font-mono text-xl font-extrabold text-white">
-                        {session.branch_breakdown.ict.total_score.toFixed(2)}{' '}
-                        <span className="text-xs text-slate-400 font-normal">
-                          / {session.exam_total_points ?? '20.00'}đ
-                        </span>
+                      <div className="font-mono text-2xl font-bold text-white">
+                        {session.part2_score} <span className="text-sm text-slate-400 font-normal">/ {session.exam_part2_total_points ?? '8.00'}đ</span>
                       </div>
-                      <div className="text-[11px] text-slate-400 mt-0.5">
-                        Phần II (Chung + ICT): <strong className="text-slate-200">{session.branch_breakdown.ict.part2_score.toFixed(2)}đ</strong> ({session.branch_breakdown.ict.correct_subitems} ý đúng)
+                      <div className="text-xs text-slate-400 mt-1">
+                        Đúng {session.part2_correct_subitems_count} ý
                       </div>
                     </div>
                   </div>
                 )}
               </div>
+
+              {/* Explicit Conclusion Banner */}
+              {session.section_summary && (
+                <div className="rounded-2xl border border-indigo-500/30 bg-indigo-950/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 text-indigo-200 font-semibold">
+                    <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                    <span>Kết luận cách tính điểm:</span>
+                    <span className="font-mono text-white font-bold">
+                      {session.section_summary.conclusion.formula_text}
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-slate-400 shrink-0">
+                    Phần không làm / không chọn không được tính vào điểm
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -490,7 +581,7 @@ export const ExamResult: React.FC = () => {
                       >
                         {ans.question_part === 'PART_I'
                           ? 'Phần I • Trắc nghiệm'
-                          : `Phần II • Đúng/Sai (${ans.question_branch})`}
+                          : `Phần II • Đúng/Sai (${ans.question_branch === 'COMMON' ? 'Phần Chung' : ans.question_branch})`}
                       </span>
                     </div>
 

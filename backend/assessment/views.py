@@ -14,6 +14,61 @@ from .serializers import (
     ViolationLogSerializer
 )
 
+
+def _extract_draft_submissions(session):
+    draft = session.draft_answers or {}
+    p1_dict = draft.get('part1', {}) or {}
+    p2_dict = draft.get('part2', {}) or {}
+    part1_submissions = [
+        {'question_id': int(qid), 'selected_option_id': opt_id}
+        for qid, opt_id in p1_dict.items()
+    ]
+    part2_submissions = [
+        {'question_id': int(qid), 'sub_answers': sub}
+        for qid, sub in p2_dict.items()
+    ]
+    return part1_submissions, part2_submissions
+
+
+def _resolve_submission_branch(session, part2_submissions, requested_branch=None):
+    if (
+        session.exam.branch_mode == Exam.BranchMode.BOTH
+        or session.selected_branch == ExamSession.BranchSelected.BOTH
+        or requested_branch == ExamSession.BranchSelected.BOTH
+    ):
+        return ExamSession.BranchSelected.BOTH
+
+    if session.selected_branch in (ExamSession.BranchSelected.CS, ExamSession.BranchSelected.ICT):
+        return session.selected_branch
+
+    if requested_branch in (ExamSession.BranchSelected.CS, ExamSession.BranchSelected.ICT):
+        return requested_branch
+
+    # Infer only if student actually answered a CS or ICT question; otherwise keep NONE
+    answered_q_ids = [
+        item.get('question_id')
+        for item in (part2_submissions or [])
+        if item.get('question_id') is not None
+        and isinstance(item.get('sub_answers'), dict)
+        and any(v is not None for v in item['sub_answers'].values())
+    ]
+    if answered_q_ids:
+        branch_set = set(
+            session.exam.questions.filter(
+                id__in=answered_q_ids,
+                part_type=Question.PartType.PART_II,
+                branch__in=[Question.Branch.CS, Question.Branch.ICT],
+            ).values_list('branch', flat=True)
+        )
+        if branch_set == {Question.Branch.CS}:
+            return ExamSession.BranchSelected.CS
+        if branch_set == {Question.Branch.ICT}:
+            return ExamSession.BranchSelected.ICT
+        if len(branch_set) > 1:
+            return ExamSession.BranchSelected.BOTH
+
+    return ExamSession.BranchSelected.NONE
+
 class StartExamSessionView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
@@ -177,15 +232,8 @@ class LogViolationView(APIView):
             part1_submissions = request.data.get('part1_answers', [])
             part2_submissions = request.data.get('part2_answers', [])
             if not part1_submissions and not part2_submissions and session.draft_answers:
-                draft = session.draft_answers or {}
-                p1_dict = draft.get('part1', {})
-                p2_dict = draft.get('part2', {})
-                part1_submissions = [{'question_id': int(qid), 'selected_option_id': opt_id} for qid, opt_id in p1_dict.items()]
-                part2_submissions = [{'question_id': int(qid), 'sub_answers': sub} for qid, sub in p2_dict.items()]
-            if session.exam.branch_mode == Exam.BranchMode.BOTH or session.selected_branch == ExamSession.BranchSelected.BOTH:
-                selected_branch = ExamSession.BranchSelected.BOTH
-            else:
-                selected_branch = session.selected_branch if session.selected_branch != 'NONE' else Question.Branch.CS
+                part1_submissions, part2_submissions = _extract_draft_submissions(session)
+            selected_branch = _resolve_submission_branch(session, part2_submissions)
             ScoringMatrixEngine.grade_exam_session(
                 session=session,
                 part1_submissions=part1_submissions,
@@ -222,15 +270,8 @@ class SubmitExamView(APIView):
         if now > session.start_time + max_duration + grace_period:
             # Chấm tự động từ bản nháp để thí sinh không bị mất bài khi rớt mạng cuối giờ
             if session.draft_answers:
-                draft = session.draft_answers or {}
-                p1_dict = draft.get('part1', {})
-                p2_dict = draft.get('part2', {})
-                p1_sub = [{'question_id': int(qid), 'selected_option_id': opt_id} for qid, opt_id in p1_dict.items()]
-                p2_sub = [{'question_id': int(qid), 'sub_answers': sub} for qid, sub in p2_dict.items()]
-                if session.exam.branch_mode == Exam.BranchMode.BOTH or session.selected_branch == ExamSession.BranchSelected.BOTH:
-                    timeout_branch = ExamSession.BranchSelected.BOTH
-                else:
-                    timeout_branch = session.selected_branch if session.selected_branch != 'NONE' else Question.Branch.CS
+                p1_sub, p2_sub = _extract_draft_submissions(session)
+                timeout_branch = _resolve_submission_branch(session, p2_sub)
                 ScoringMatrixEngine.grade_exam_session(
                     session=session,
                     part1_submissions=p1_sub,
@@ -247,16 +288,12 @@ class SubmitExamView(APIView):
         part1_submissions = request.data.get('part1_answers', [])
         part2_submissions = request.data.get('part2_answers', [])
         if not part1_submissions and not part2_submissions and session.draft_answers:
-            draft = session.draft_answers or {}
-            p1_dict = draft.get('part1', {})
-            p2_dict = draft.get('part2', {})
-            part1_submissions = [{'question_id': int(qid), 'selected_option_id': opt_id} for qid, opt_id in p1_dict.items()]
-            part2_submissions = [{'question_id': int(qid), 'sub_answers': sub} for qid, sub in p2_dict.items()]
-        if session.exam.branch_mode == Exam.BranchMode.BOTH or session.selected_branch == ExamSession.BranchSelected.BOTH:
-            selected_branch = ExamSession.BranchSelected.BOTH
-        else:
-            fallback_branch = session.selected_branch if session.selected_branch != 'NONE' else Question.Branch.CS
-            selected_branch = request.data.get('selected_branch', fallback_branch)
+            part1_submissions, part2_submissions = _extract_draft_submissions(session)
+        selected_branch = _resolve_submission_branch(
+            session,
+            part2_submissions,
+            requested_branch=request.data.get('selected_branch'),
+        )
 
         # Grade session
         results = ScoringMatrixEngine.grade_exam_session(
@@ -487,13 +524,8 @@ class SessionControlView(APIView):
             })
 
         elif action == 'force_submit':
-            draft = session.draft_answers or {}
-            p1_dict = draft.get('part1', {})
-            p2_dict = draft.get('part2', {})
-
-            part1_submissions = [{'question_id': int(qid), 'selected_option_id': opt_id} for qid, opt_id in p1_dict.items()]
-            part2_submissions = [{'question_id': int(qid), 'sub_answers': sub} for qid, sub in p2_dict.items()]
-            branch = session.selected_branch if session.selected_branch != 'NONE' else Question.Branch.CS
+            part1_submissions, part2_submissions = _extract_draft_submissions(session)
+            branch = _resolve_submission_branch(session, part2_submissions)
 
             results = ScoringMatrixEngine.grade_exam_session(
                 session=session,

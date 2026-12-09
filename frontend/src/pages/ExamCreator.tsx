@@ -242,6 +242,52 @@ d)[3,VD] Định dạng tệp PNG không hỗ trợ nền trong suốt (Transpar
 
 const AZOTA_SAMPLE_TEMPLATE = NINHBINH_HSG_TEMPLATE;
 
+const formatQuestionCodeForAzotaText = (codeSnippet?: string, codeLanguage?: string): string => {
+  if (!codeSnippet || !codeSnippet.trim()) return '';
+  let normalized = codeSnippet.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+
+  // Trim only leading/trailing blank lines so line-1 indentation is preserved
+  const lines = normalized.split('\n');
+  while (lines.length > 0 && !lines[0].trim()) lines.shift();
+  while (lines.length > 0 && !lines[lines.length - 1].trim()) lines.pop();
+
+  // Heal accidental nested fences like ```python\n```python\n...\n```\n```
+  if (
+    lines.length >= 2 &&
+    /^```[a-zA-Z0-9_+]*\s*$/.test(lines[0].trim()) &&
+    /^```[a-zA-Z0-9_+]*\s*$/.test(lines[1].trim())
+  ) {
+    lines.shift();
+    if (lines.length > 0 && lines[lines.length - 1].trim() === '```') {
+      lines.pop();
+    }
+  }
+
+  normalized = lines.join('\n');
+  if (!normalized.trim()) return '';
+
+  // If code_snippet already contains fenced blocks (e.g. multi-language Python + C++) or [CODE] tags, do NOT wrap again
+  const hasFencedBlock = /(^|\n)\s*```[a-zA-Z0-9_+]*\s*\n[\s\S]*?```/m.test(normalized);
+  const hasCodeTag = /\[CODE(?:_|\s+)?[a-zA-Z0-9_+]*\][\s\S]*?\[\/CODE(?:_[a-zA-Z0-9_+]*?)?\]/i.test(normalized);
+  if (hasFencedBlock || hasCodeTag) {
+    return `${normalized}\n`;
+  }
+
+  // Strip stray single leading/trailing fence if previously corrupted
+  const cleanLines = [...lines];
+  let detectedLang = codeLanguage || 'python';
+  if (cleanLines.length > 0 && /^```[a-zA-Z0-9_+]*\s*$/.test(cleanLines[0].trim())) {
+    const innerLang = cleanLines[0].trim().slice(3).trim();
+    if (innerLang) detectedLang = innerLang;
+    cleanLines.shift();
+  }
+  if (cleanLines.length > 0 && cleanLines[cleanLines.length - 1].trim() === '```') {
+    cleanLines.pop();
+  }
+
+  return `\`\`\`${detectedLang}\n${cleanLines.join('\n')}\n\`\`\`\n`;
+};
+
 const questionsToAzotaText = (
   qList: any[],
   examTitle: string = 'ĐỀ THI KHẢO SÁT TIN HỌC 2025 - THPT QUẤT LÂM',
@@ -268,9 +314,7 @@ const questionsToAzotaText = (
       const diff = q.difficulty_level || 'TH';
       const qPt = q.point !== undefined && q.point !== null ? q.point : 0.5;
       text += `Câu ${qNum}. [${qPt}đ] [${cat}] [${diff}] ${q.content}\n`;
-      if (q.code_snippet && q.code_snippet.trim()) {
-        text += `\`\`\`${q.code_language || 'python'}\n${q.code_snippet}\n\`\`\`\n`;
-      }
+      text += formatQuestionCodeForAzotaText(q.code_snippet, q.code_language);
       if (q.options && q.options.length > 0) {
         q.options.forEach((opt: any) => {
           const prefix = opt.is_correct ? `*${opt.label}.` : `${opt.label}.`;
@@ -295,9 +339,7 @@ const questionsToAzotaText = (
         const diff = q.difficulty_level || 'VD';
         const qPt = q.point !== undefined && q.point !== null ? q.point : 2.0;
         text += `Câu ${qNum}. [${qPt}đ] [${cat}] [${diff}] ${q.content}\n`;
-        if (q.code_snippet && q.code_snippet.trim()) {
-          text += `\`\`\`${q.code_language || 'python'}\n${q.code_snippet}\n\`\`\`\n`;
-        }
+        text += formatQuestionCodeForAzotaText(q.code_snippet, q.code_language);
         if (q.options && q.options.length > 0) {
           q.options.forEach((opt: any, optIdx: number) => {
             const diffTag = opt.difficulty_level ? `[${optIdx},${opt.difficulty_level}]` : `[${optIdx},TH]`;
@@ -322,9 +364,7 @@ const questionsToAzotaText = (
           const diff = q.difficulty_level || 'VD';
           const qPt = q.point !== undefined && q.point !== null ? q.point : 2.0;
           text += `Câu ${qNum}. [${qPt}đ] [${cat}] [${diff}] ${q.content}\n`;
-          if (q.code_snippet && q.code_snippet.trim()) {
-            text += `\`\`\`${q.code_language || 'python'}\n${q.code_snippet}\n\`\`\`\n`;
-          }
+          text += formatQuestionCodeForAzotaText(q.code_snippet, q.code_language);
           if (q.options && q.options.length > 0) {
             q.options.forEach((opt: any, optIdx: number) => {
               const diffTag = opt.difficulty_level ? `[${optIdx},${opt.difficulty_level}]` : `[${optIdx},TH]`;
@@ -347,9 +387,7 @@ const questionsToAzotaText = (
           const diff = q.difficulty_level || 'VD';
           const qPt = q.point !== undefined && q.point !== null ? q.point : 2.0;
           text += `Câu ${qNum}. [${qPt}đ] [${cat}] [${diff}] ${q.content}\n`;
-          if (q.code_snippet && q.code_snippet.trim()) {
-            text += `\`\`\`${q.code_language || 'python'}\n${q.code_snippet}\n\`\`\`\n`;
-          }
+          text += formatQuestionCodeForAzotaText(q.code_snippet, q.code_language);
           if (q.options && q.options.length > 0) {
             q.options.forEach((opt: any, optIdx: number) => {
               const diffTag = opt.difficulty_level ? `[${optIdx},${opt.difficulty_level}]` : `[${optIdx},TH]`;

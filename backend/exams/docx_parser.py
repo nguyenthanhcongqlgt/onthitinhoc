@@ -6,6 +6,7 @@ from typing import Dict, Any, List, Tuple, Optional
 from django.conf import settings
 import docx
 from docx.shared import RGBColor
+from .competency_classifier import infer_competency_category
 
 class SmartCodeFormatter:
     """
@@ -1642,9 +1643,11 @@ class DocxExamParser:
             except Exception:
                 pass
 
+        has_explicit_category = False
         for cat_key in ['PROG_BASIC', 'ALGO_DS', 'OPTIMIZATION', 'DB_NETWORK', 'ICT_APP']:
             if f"[{cat_key}]" in full_block_text:
                 competency_category = cat_key
+                has_explicit_category = True
                 break
 
         for diff_key in ['NB', 'TH', 'VD', 'VDC']:
@@ -1770,6 +1773,19 @@ class DocxExamParser:
                 warnings.append(f"Câu {order_index} Phần II ({branch}) có {len(options)}/4 ý.")
 
         # 3. Extract Code Snippets ONLY from raw_prompt_text
+        # Heal accidental double opening/closing fences like ```python\n```python or bare ```\n```
+        raw_prompt_text = re.sub(
+            r'^[ \t]*```([a-zA-Z0-9_\+]+)[ \t]*\n[ \t]*```([a-zA-Z0-9_\+]*)[ \t]*\n',
+            lambda m: f"```{m.group(2) or m.group(1)}\n",
+            raw_prompt_text,
+            flags=re.MULTILINE
+        )
+        raw_prompt_text = re.sub(
+            r'^[ \t]*```[ \t]*\n[ \t]*```[ \t]*$',
+            '```',
+            raw_prompt_text,
+            flags=re.MULTILINE
+        )
         code_snippets_list = []
         code_pattern = re.compile(r'```([a-zA-Z0-9_\+]*)\s*\n([\s\S]*?)```')
         for match in code_pattern.finditer(raw_prompt_text):
@@ -1831,6 +1847,16 @@ class DocxExamParser:
                 prompt_lines = clean_p_lines
 
         content_final = "\n".join([p.strip() for p in prompt_lines if p.strip()]).strip()
+
+        if not has_explicit_category:
+            competency_category = infer_competency_category(
+                content=content_final,
+                code_snippet=code_snippet,
+                code_language=code_language,
+                branch=branch,
+                options_texts=[opt.get('content', '') for opt in options],
+                explanation=explanation,
+            )
 
         has_inline_key = any(opt.get('is_correct') for opt in options)
 

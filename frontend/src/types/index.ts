@@ -284,7 +284,45 @@ export interface BranchBreakdown {
   ict_only_score: number;
   cs: BranchScoreDetail;
   ict: BranchScoreDetail;
-  best_branch: 'CS' | 'ICT';
+  best_branch: 'CS' | 'ICT' | 'NONE';
+}
+
+export type Part2BranchStatus = 'ATTEMPTED' | 'SKIPPED' | 'NOT_SELECTED' | 'NO_QUESTIONS';
+
+export interface Part2SectionSummaryItem {
+  total_questions: number;
+  answered_questions: number;
+  full_correct_questions: number;
+  correct_subitems: number;
+  total_subitems: number;
+  score: number;
+  max_score: number;
+  status?: Part2BranchStatus;
+}
+
+export interface SessionSectionSummary {
+  is_both_mode: boolean;
+  selected_branch: 'NONE' | 'CS' | 'ICT' | 'BOTH';
+  part1: {
+    total_questions: number;
+    answered_questions: number;
+    correct_questions: number;
+    score: number;
+    max_score: number;
+  };
+  part2_common: Part2SectionSummaryItem;
+  part2_cs: Part2SectionSummaryItem;
+  part2_ict: Part2SectionSummaryItem;
+  conclusion: {
+    effective_branch: 'CS' | 'ICT' | 'NONE';
+    part1_score: number;
+    common_score: number;
+    branch_score: number;
+    part2_score: number;
+    total_score: number;
+    max_total_score: number;
+    formula_text: string;
+  };
 }
 
 export interface ExamSessionDetail {
@@ -313,6 +351,7 @@ export interface ExamSessionDetail {
   lock_reason?: string;
   competency_scores: Record<string, CompetencyScore>;
   branch_breakdown?: BranchBreakdown | null;
+  section_summary?: SessionSectionSummary | null;
   answers?: StudentAnswerDetail[];
   violations?: ViolationLog[];
   show_score_after_test?: boolean;
@@ -443,6 +482,7 @@ export interface PerStudentScore {
   total_score: number | null;
   cs_total_score?: number | null;
   ict_total_score?: number | null;
+  section_summary?: SessionSectionSummary | null;
   percentage: number | null;
   attempts_count: number;
   status: string;
@@ -604,6 +644,7 @@ export interface HsgReportStudentSummary {
   username: string;
   class_name: string;
   selected_branch: string;
+  effective_branch?: 'CS' | 'ICT' | 'NONE';
   p1_correct: number;
   p1_wrong: number;
   p1_total: number;
@@ -612,6 +653,10 @@ export interface HsgReportStudentSummary {
   p2_correct_subitems: number;
   p2_total_subitems: number;
   p2_score: number;
+  p2_common?: Part2SectionSummaryItem;
+  p2_cs?: Part2SectionSummaryItem;
+  p2_ict?: Part2SectionSummaryItem;
+  conclusion_formula?: string;
   total_score: number;
   rank: number;
   note: string;

@@ -117,11 +117,20 @@ export const CodeViewer: React.FC<CodeViewerProps> = React.memo(({
       rawList = blocks;
     }
 
-    // Apply smart formatting to ensure proper indentation
-    return rawList.map((s) => ({
-      ...s,
-      code: formatCode(s.code, s.language),
-    }));
+    // Apply smart formatting to ensure proper indentation (and strip stray fence lines)
+    return rawList.map((s) => {
+      const cleanedLines = (s.code || '').replace(/\r\n/g, '\n').split('\n');
+      while (cleanedLines.length > 0 && /^```[a-zA-Z0-9_+]*\s*$/.test(cleanedLines[0].trim())) {
+        cleanedLines.shift();
+      }
+      while (cleanedLines.length > 0 && cleanedLines[cleanedLines.length - 1].trim() === '```') {
+        cleanedLines.pop();
+      }
+      return {
+        ...s,
+        code: formatCode(cleanedLines.join('\n'), s.language),
+      };
+    });
   }, [code, language, snippets]);
 
   useEffect(() => {

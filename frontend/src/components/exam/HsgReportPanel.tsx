@@ -172,15 +172,49 @@ export const HsgReportPanel: React.FC<Props> = ({
                     <th className="pb-2.5 text-center">Sai P.I</th>
                     <th className="pb-2.5 text-center">Tỷ lệ P.I</th>
                     <th className="pb-2.5 text-center">Điểm P.I</th>
+                    <th className="pb-2.5 text-center">P.II Chung</th>
+                    <th className="pb-2.5 text-center">P.II CS</th>
+                    <th className="pb-2.5 text-center">P.II ICT</th>
                     <th className="pb-2.5 text-center">Ý đúng P.II</th>
                     <th className="pb-2.5 text-center">Điểm P.II</th>
                     <th className="pb-2.5 text-center">Tổng điểm</th>
+                    <th className="pb-2.5 text-center">Kết luận nhánh</th>
                     <th className="pb-2.5 text-center">Hạng</th>
                     <th className="pb-2.5 pl-3">Ghi chú đánh giá</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 text-slate-200">
-                  {students.map((st) => (
+                  {students.map((st) => {
+                    const renderHsgBranchCell = (br?: typeof st.p2_cs) => {
+                      if (!br || br.status === 'NO_QUESTIONS' || br.total_questions === 0) {
+                        return <span className="text-slate-600">—</span>;
+                      }
+                      if (br.status === 'NOT_SELECTED') {
+                        return <span className="text-[10px] italic text-slate-500">Không thi</span>;
+                      }
+                      if (br.status === 'SKIPPED') {
+                        return <span className="text-[10px] font-semibold text-rose-400">Không làm (0đ)</span>;
+                      }
+                      return (
+                        <div>
+                          <div className="font-bold text-slate-100">{br.score.toFixed(2)}đ</div>
+                          <div className="text-[10px] text-slate-400">
+                            {br.full_correct_questions}/{br.total_questions} câu • {br.correct_subitems}/{br.total_subitems} ý
+                          </div>
+                        </div>
+                      );
+                    };
+
+                    const effLabel =
+                      st.effective_branch === 'CS'
+                        ? 'P.I + Chung + CS'
+                        : st.effective_branch === 'ICT'
+                        ? 'P.I + Chung + ICT'
+                        : st.effective_branch === 'NONE'
+                        ? 'P.I + Chung'
+                        : st.selected_branch;
+
+                    return (
                     <tr key={st.student_id} className="hover:bg-slate-800/40">
                       <td className="py-2.5 pr-2 font-mono text-slate-400">{st.stt}</td>
                       <td className="py-2.5 pr-3 font-semibold">
@@ -197,15 +231,35 @@ export const HsgReportPanel: React.FC<Props> = ({
                       <td className="py-2.5 text-center text-rose-300">{st.p1_wrong}</td>
                       <td className="py-2.5 text-center">{st.p1_rate}%</td>
                       <td className="py-2.5 text-center font-bold text-blue-300">{st.p1_score.toFixed(2)}</td>
+                      <td className="py-2.5 text-center">
+                        {st.p2_common && st.p2_common.total_questions > 0 ? (
+                          <div>
+                            <div className="font-bold text-indigo-300">{st.p2_common.score.toFixed(2)}đ</div>
+                            <div className="text-[10px] text-slate-400">
+                              {st.p2_common.full_correct_questions}/{st.p2_common.total_questions} câu • {st.p2_common.correct_subitems}/{st.p2_common.total_subitems} ý
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-600">—</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 text-center">{renderHsgBranchCell(st.p2_cs)}</td>
+                      <td className="py-2.5 text-center">{renderHsgBranchCell(st.p2_ict)}</td>
                       <td className="py-2.5 text-center">{st.p2_correct_subitems}/{st.p2_total_subitems}</td>
                       <td className="py-2.5 text-center font-bold text-purple-300">{st.p2_score.toFixed(2)}</td>
                       <td className="py-2.5 text-center font-black text-amber-300">{st.total_score.toFixed(2)}</td>
+                      <td className="py-2.5 text-center">
+                        <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-semibold text-emerald-300 whitespace-nowrap">
+                          {effLabel}
+                        </span>
+                      </td>
                       <td className="py-2.5 text-center">
                         <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-bold">#{st.rank}</span>
                       </td>
                       <td className="py-2.5 pl-3 text-slate-300 max-w-xs">{st.note}</td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

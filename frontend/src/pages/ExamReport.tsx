@@ -509,7 +509,30 @@ export const ExamReport: React.FC = () => {
                       {student.total_score !== null ? (
                         <div className="space-y-0.5">
                           <span className="text-indigo-300">{student.total_score}</span>
-                          {student.cs_total_score !== null &&
+                          {student.section_summary ? (() => {
+                            const ss = student.section_summary;
+                            const eff = ss.conclusion.effective_branch;
+                            const fmtBr = (name: 'CS' | 'ICT', item: typeof ss.part2_cs) => {
+                              if (item.status === 'NO_QUESTIONS' || item.total_questions === 0) return null;
+                              if (item.status === 'NOT_SELECTED') return `${name}: Không thi`;
+                              if (item.status === 'SKIPPED') return `${name}: Bỏ (0đ)`;
+                              const used = eff === name ? '✓' : '';
+                              return `${name}${used}: ${item.score}đ (${item.full_correct_questions}/${item.total_questions}c)`;
+                            };
+                            const csTxt = fmtBr('CS', ss.part2_cs);
+                            const ictTxt = fmtBr('ICT', ss.part2_ict);
+                            return (
+                              <div className="text-[10px] font-normal text-slate-400 whitespace-nowrap">
+                                P1: <strong className="text-blue-300">{ss.part1.score}</strong>
+                                {ss.part2_common.total_questions > 0 && (
+                                  <> • Chung: <strong className="text-indigo-300">{ss.part2_common.score}</strong></>
+                                )}
+                                {csTxt && <> • <span className="text-cyan-300">{csTxt}</span></>}
+                                {ictTxt && <> • <span className="text-purple-300">{ictTxt}</span></>}
+                              </div>
+                            );
+                          })() : (
+                            student.cs_total_score !== null &&
                             student.cs_total_score !== undefined &&
                             student.ict_total_score !== null &&
                             student.ict_total_score !== undefined && (
@@ -517,7 +540,8 @@ export const ExamReport: React.FC = () => {
                                 CS: <strong className="text-cyan-300">{student.cs_total_score}</strong> • ICT:{' '}
                                 <strong className="text-purple-300">{student.ict_total_score}</strong>
                               </div>
-                            )}
+                            )
+                          )}
                         </div>
                       ) : (
                         <span className="text-slate-600">—</span>

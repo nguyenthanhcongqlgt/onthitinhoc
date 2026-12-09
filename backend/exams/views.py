@@ -914,6 +914,18 @@ class ImportDocxExamView(APIView):
                     if cand.id not in kept_question_ids:
                         question = cand
 
+                q_cat = q_data.get('competency_category')
+                if not q_cat:
+                    from .competency_classifier import infer_competency_category
+                    q_cat = infer_competency_category(
+                        content=q_data.get('content', ''),
+                        code_snippet=q_data.get('code_snippet', ''),
+                        code_language=q_data.get('code_language', 'python'),
+                        branch=branch,
+                        options_texts=[o.get('content', '') for o in q_data.get('options', [])],
+                        explanation=q_data.get('explanation', ''),
+                    )
+
                 if question is not None:
                     question.part_type = part_type
                     question.branch = branch
@@ -922,7 +934,7 @@ class ImportDocxExamView(APIView):
                     question.content = q_data['content']
                     question.code_snippet = q_data.get('code_snippet', '')
                     question.code_language = q_data.get('code_language', 'python')
-                    question.competency_category = q_data.get('competency_category', 'PROG_BASIC')
+                    question.competency_category = q_cat
                     question.difficulty_level = q_data.get('difficulty_level', 'TH')
                     question.explanation = q_data.get('explanation', '')
                     question.save()
@@ -936,7 +948,7 @@ class ImportDocxExamView(APIView):
                         content=q_data['content'],
                         code_snippet=q_data.get('code_snippet', ''),
                         code_language=q_data.get('code_language', 'python'),
-                        competency_category=q_data.get('competency_category', 'PROG_BASIC'),
+                        competency_category=q_cat,
                         difficulty_level=q_data.get('difficulty_level', 'TH'),
                         explanation=q_data.get('explanation', '')
                     )
@@ -1455,7 +1467,10 @@ class ExamAnalyticsView(APIView):
         all_sessions = ExamSession.objects.filter(
             exam=exam,
             status__in=[ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]
-        ).select_related('student').prefetch_related('student__enrolled_classrooms', 'answers__question')
+        ).select_related('student', 'exam').prefetch_related(
+            'student__enrolled_classrooms',
+            'answers__question__options',
+        )
 
         # 1. Discover all available classes for this exam
         class_set = set()
@@ -1657,6 +1672,8 @@ class ExamAnalyticsView(APIView):
         both_count = sessions.filter(selected_branch=ExamSession.BranchSelected.BOTH).count()
 
         # 7. Detailed student scoreboard sorted by score descending, then submit_time ascending
+        from assessment.matrix_engine import ScoringMatrixEngine
+        exam_questions = list(exam.questions.prefetch_related('options').all())
         sorted_student_sessions = sorted(
             list(sessions),
             key=lambda s: (-float(s.total_score), s.submit_time or timezone.now())
@@ -1683,26 +1700,10 @@ class ExamAnalyticsView(APIView):
             enrolled_first = s.student.enrolled_classrooms.first()
             cls_display = s.student.class_name or (enrolled_first.name if enrolled_first else 'Chưa phân lớp')
 
-            cs_total_score = None
-            ict_total_score = None
-            if exam.branch_mode == Exam.BranchMode.BOTH or s.selected_branch == 'BOTH':
-                p1_s = 0.0
-                common_s = 0.0
-                cs_s = 0.0
-                ict_s = 0.0
-                for a in s.answers.all():
-                    pts = float(a.score_awarded or 0)
-                    if a.question.part_type == Question.PartType.PART_I:
-                        p1_s += pts
-                    elif a.question.part_type == Question.PartType.PART_II:
-                        if a.question.branch == Question.Branch.CS:
-                            cs_s += pts
-                        elif a.question.branch == Question.Branch.ICT:
-                            ict_s += pts
-                        else:
-                            common_s += pts
-                cs_total_score = round(p1_s + common_s + cs_s, 2)
-                ict_total_score = round(p1_s + common_s + ict_s, 2)
+            breakdown = ScoringMatrixEngine.compute_session_breakdown(s, exam_questions=exam_questions)
+            legacy_bd = breakdown.get('legacy_branch_breakdown')
+            cs_total_score = legacy_bd['cs']['total_score'] if legacy_bd else None
+            ict_total_score = legacy_bd['ict']['total_score'] if legacy_bd else None
 
             class_student_results.append({
                 "rank": rank,
@@ -1717,6 +1718,7 @@ class ExamAnalyticsView(APIView):
                 "total_score": float(s.total_score),
                 "cs_total_score": cs_total_score,
                 "ict_total_score": ict_total_score,
+                "section_summary": {k: v for k, v in breakdown.items() if k != 'legacy_branch_breakdown'},
                 "selected_branch": s.selected_branch,
                 "submit_time": s.submit_time.strftime('%H:%M:%S %d/%m/%Y') if s.submit_time else '-',
                 "violation_count": s.violation_count,
@@ -1807,6 +1809,7 @@ class ExamAnalyticsView(APIView):
                 "total_score": sr['total_score'],
                 "cs_total_score": sr.get('cs_total_score'),
                 "ict_total_score": sr.get('ict_total_score'),
+                "section_summary": sr.get('section_summary'),
                 "percentage": round((sr['total_score'] / max_scale) * 100, 1) if max_scale > 0 else 0,
                 "attempts_count": ExamSession.objects.filter(exam=exam, student_id=sr['student_id']).count(),
                 "status": sr['status'],
@@ -1957,22 +1960,43 @@ class ExportExamExcelView(APIView):
         if not (request.user.is_superuser or request.user.role == User.Role.ADMIN or exam.creator == request.user or exam.shared_teachers.filter(id=request.user.id).exists() or exam.is_shared_with_all_teachers):
             return Response({"detail": "Bạn không có quyền truy cập đề thi của giáo viên khác."}, status=status.HTTP_403_FORBIDDEN)
 
+        from assessment.matrix_engine import ScoringMatrixEngine
+        exam_questions = list(exam.questions.prefetch_related('options').all())
         sessions = ExamSession.objects.filter(
             exam=exam,
             status__in=['SUBMITTED', 'LOCKED_VIOLATION']
-        ).select_related('student').order_by('-total_score')
+        ).select_related('student', 'exam').prefetch_related(
+            'student__enrolled_classrooms',
+            'answers__question__options',
+        ).order_by('-total_score')
 
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.title = 'Bảng điểm'
 
         # Header row
-        headers = ['STT', 'Họ và tên', 'Lớp', 'Mã HS', 'Điểm P1', 'Điểm P2', 'Tổng điểm', 'Xếp loại', 'Thời gian nộp', 'Vi phạm']
+        headers = [
+            'STT', 'Họ và tên', 'Lớp', 'Mã HS',
+            'Điểm P1', 'Số câu đúng P1',
+            'Điểm P2 Chung', 'Điểm P2 CS', 'Điểm P2 ICT',
+            'Nhánh tính điểm', 'Điểm P2', 'Tổng điểm', 'Kết luận tính điểm',
+            'Xếp loại', 'Thời gian nộp', 'Vi phạm'
+        ]
         for col, header in enumerate(headers, 1):
             cell = ws.cell(row=1, column=col, value=header)
             cell.font = openpyxl.styles.Font(bold=True)
 
         max_scale = float(exam.part1_total_points + exam.part2_total_points) or 20.0
+
+        def _branch_cell_text(br_data: dict) -> str:
+            st = br_data.get('status')
+            if st == 'NO_QUESTIONS':
+                return '—'
+            if st == 'NOT_SELECTED':
+                return 'Không chọn'
+            if st == 'SKIPPED':
+                return 'Không làm (0đ)'
+            return f"{br_data['score']:.2f} ({br_data['full_correct_questions']}/{br_data['total_questions']} câu, {br_data['correct_subitems']}/{br_data['total_subitems']} ý)"
 
         for idx, s in enumerate(sessions, 1):
             sc = float(s.total_score)
@@ -1990,14 +2014,26 @@ class ExportExamExcelView(APIView):
             enrolled_first = s.student.enrolled_classrooms.first()
             cls_display = s.student.class_name or (enrolled_first.name if enrolled_first else '')
 
+            bd = ScoringMatrixEngine.compute_session_breakdown(s, exam_questions=exam_questions)
+            p1_d = bd['part1']
+            cm_d = bd['part2_common']
+            eff_br = bd['conclusion']['effective_branch']
+            eff_br_label = 'CS' if eff_br == 'CS' else ('ICT' if eff_br == 'ICT' else 'Chỉ Phần Chung')
+
             ws.append([
                 idx,
                 s.student.full_name or s.student.username,
                 cls_display,
                 s.student.student_id or s.student.username,
                 float(s.part1_score),
+                f"{p1_d['correct_questions']}/{p1_d['total_questions']}",
+                f"{cm_d['score']:.2f} ({cm_d['full_correct_questions']}/{cm_d['total_questions']} câu, {cm_d['correct_subitems']}/{cm_d['total_subitems']} ý)" if cm_d['total_questions'] > 0 else '—',
+                _branch_cell_text(bd['part2_cs']),
+                _branch_cell_text(bd['part2_ict']),
+                eff_br_label,
                 float(s.part2_score),
                 float(s.total_score),
+                bd['conclusion']['formula_text'],
                 grade,
                 s.submit_time.strftime('%H:%M:%S %d/%m/%Y') if s.submit_time else '-',
                 s.violation_count

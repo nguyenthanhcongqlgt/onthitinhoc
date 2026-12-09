@@ -151,78 +151,45 @@ class ExamSessionDetailSerializer(ExamSessionSerializer):
     answers = serializers.SerializerMethodField()
     violations = ViolationLogSerializer(many=True, read_only=True)
     branch_breakdown = serializers.SerializerMethodField()
+    section_summary = serializers.SerializerMethodField()
 
     class Meta(ExamSessionSerializer.Meta):
-        fields = ExamSessionSerializer.Meta.fields + ['branch_breakdown', 'answers', 'violations']
+        fields = ExamSessionSerializer.Meta.fields + ['branch_breakdown', 'section_summary', 'answers', 'violations']
 
-    def get_branch_breakdown(self, instance):
-        if instance.selected_branch != 'BOTH' and instance.exam.branch_mode != 'BOTH':
-            return None
+    def _can_view_scores(self, instance) -> bool:
         request = self.context.get('request')
         if request and request.user.is_authenticated:
             user = request.user
             is_staff = user.role in ['ADMIN', 'TEACHER'] or user.is_superuser
             if not is_staff and user == instance.student and not instance.exam.show_score_after_test:
-                return None
+                return False
+        return True
 
-        from decimal import Decimal
-        p1_score = Decimal('0.00')
-        common_score = Decimal('0.00')
-        cs_score = Decimal('0.00')
-        ict_score = Decimal('0.00')
-        common_sub = 0
-        cs_sub = 0
-        ict_sub = 0
+    def _get_cached_breakdown(self, instance):
+        cache_key = '_cached_section_breakdown'
+        if not hasattr(instance, cache_key):
+            from .matrix_engine import ScoringMatrixEngine
+            setattr(instance, cache_key, ScoringMatrixEngine.compute_session_breakdown(instance))
+        return getattr(instance, cache_key)
 
-        for ans in instance.answers.all():
-            q = ans.question
-            pts = ans.score_awarded or Decimal('0.00')
-            if q.part_type == 'PART_I':
-                p1_score += pts
-            elif q.part_type == 'PART_II':
-                sub = ans.correct_subitems_count or 0
-                if q.branch == 'CS':
-                    cs_score += pts
-                    cs_sub += sub
-                elif q.branch == 'ICT':
-                    ict_score += pts
-                    ict_sub += sub
-                else:
-                    common_score += pts
-                    common_sub += sub
+    def get_section_summary(self, instance):
+        if not self._can_view_scores(instance):
+            return None
+        breakdown = self._get_cached_breakdown(instance)
+        return {k: v for k, v in breakdown.items() if k != 'legacy_branch_breakdown'}
 
-        cs_p2 = common_score + cs_score
-        ict_p2 = common_score + ict_score
-        cs_total = p1_score + cs_p2
-        ict_total = p1_score + ict_p2
-
-        return {
-            'part1_score': float(p1_score),
-            'common_score': float(common_score),
-            'cs_only_score': float(cs_score),
-            'ict_only_score': float(ict_score),
-            'cs': {
-                'part2_score': float(cs_p2),
-                'total_score': float(cs_total),
-                'correct_subitems': common_sub + cs_sub,
-            },
-            'ict': {
-                'part2_score': float(ict_p2),
-                'total_score': float(ict_total),
-                'correct_subitems': common_sub + ict_sub,
-            },
-            'best_branch': 'CS' if cs_total >= ict_total else 'ICT',
-        }
+    def get_branch_breakdown(self, instance):
+        if instance.selected_branch != 'BOTH' and instance.exam.branch_mode != 'BOTH':
+            return None
+        if not self._can_view_scores(instance):
+            return None
+        return self._get_cached_breakdown(instance).get('legacy_branch_breakdown')
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        request = self.context.get('request')
-        if request and request.user.is_authenticated:
-            user = request.user
-            is_staff = user.role in ['ADMIN', 'TEACHER'] or user.is_superuser
-            if not is_staff and user == instance.student:
-                if not instance.exam.show_score_after_test:
-                    data['branch_breakdown'] = None
+        if not self._can_view_scores(instance):
+            data['branch_breakdown'] = None
+            data['section_summary'] = None
         return data
 
     def get_answers(self, obj):

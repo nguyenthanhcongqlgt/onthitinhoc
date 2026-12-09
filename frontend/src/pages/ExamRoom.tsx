@@ -500,11 +500,21 @@ export const ExamRoom: React.FC = () => {
               correctCountInQ += 1;
             }
           });
+          const preset = payload.data.exam.matrix_preset || 'HSG_QUAT_LAM';
           let earned = 0;
-          if (correctCountInQ === 1) earned = qPoint * 0.1;
-          else if (correctCountInQ === 2) earned = qPoint * 0.25;
-          else if (correctCountInQ === 3) earned = qPoint * 0.5;
-          else if (correctCountInQ === 4) earned = qPoint * 1.0;
+          if (correctCountInQ >= 4) {
+            earned = qPoint;
+          } else if (correctCountInQ > 0) {
+            if (preset === 'HSG_NINHBINH' || preset === 'HSG_QUAT_LAM') {
+              const ratios: Record<number, number> = { 1: 0.3 / 1.6, 2: 0.6 / 1.6, 3: 1.0 / 1.6 };
+              earned = Number((qPoint * (ratios[correctCountInQ] || 0)).toFixed(2));
+            } else if (preset === 'LINEAR_EQUAL') {
+              earned = Number((qPoint * (correctCountInQ * 0.25)).toFixed(2));
+            } else {
+              const ratios: Record<number, number> = { 1: 0.1, 2: 0.25, 3: 0.5 };
+              earned = Number((qPoint * (ratios[correctCountInQ] || 0)).toFixed(2));
+            }
+          }
 
           return { earned, qPoint, correctCountInQ, subTotalInQ };
         };

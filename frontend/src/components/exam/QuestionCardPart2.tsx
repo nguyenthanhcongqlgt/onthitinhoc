@@ -30,7 +30,9 @@ export const QuestionCardPart2: React.FC<QuestionCardPart2Props> = React.memo(({
   const branchName =
     question.branch === 'CS'
       ? 'Khoa học Máy tính (CS)'
-      : 'Tin học Ứng dụng (ICT)';
+      : question.branch === 'ICT'
+      ? 'Tin học Ứng dụng (ICT)'
+      : 'Phần Chung (Bắt buộc)';
 
   const contentFontClass =
     fontSize === 'sm' ? 'text-base' : fontSize === 'lg' ? 'text-xl leading-relaxed' : 'text-lg leading-relaxed';

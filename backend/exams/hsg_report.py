@@ -56,14 +56,16 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
     - Bảng VI: Tổng hợp lỗ hổng kiến thức theo chuyên đề & danh sách câu cần dạy bù
     """
     from assessment.models import ExamSession
+    from assessment.matrix_engine import ScoringMatrixEngine
     from exams.models import Question
+    from exams.competency_classifier import infer_competency_category
 
     all_sessions = ExamSession.objects.filter(
         exam=exam,
         status__in=[ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]
-    ).select_related('student').prefetch_related(
+    ).select_related('student', 'exam').prefetch_related(
         'student__enrolled_classrooms',
-        'answers__question',
+        'answers__question__options',
         'answers__selected_option',
     ).order_by('-submit_time', '-start_time')
 
@@ -87,6 +89,25 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
     )
 
     all_questions = list(exam.questions.prefetch_related('options').all())
+    cat_display_map = dict(Question.CompetencyCategory.choices)
+    needs_cat_infer = (
+        len(all_questions) >= 3
+        and {(q.competency_category or 'PROG_BASIC') for q in all_questions} == {'PROG_BASIC'}
+    )
+    resolved_cat_by_qid: Dict[int, str] = {}
+    for q in all_questions:
+        if needs_cat_infer:
+            resolved_cat_by_qid[q.id] = infer_competency_category(
+                content=q.content,
+                code_snippet=q.code_snippet,
+                code_language=q.code_language,
+                branch=q.branch,
+                options_texts=[o.content for o in q.options.all()],
+                explanation=q.explanation,
+            )
+        else:
+            resolved_cat_by_qid[q.id] = q.competency_category or 'PROG_BASIC'
+
     branch_rank = {'COMMON': 0, 'CS': 1, 'ICT': 2}
     part1_questions = sorted(
         [q for q in all_questions if q.part_type == Question.PartType.PART_I],
@@ -171,13 +192,22 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
         p2_scores_arr.append(p2_sc)
         total_scores_arr.append(round(sc_tot, 2))
 
-        # Sinh nhận xét tự động sát thực tế HSG
+        # Tính chi tiết theo từng phần (Phần I, Phần II Chung, CS, ICT) & kết luận nhánh
+        bd = ScoringMatrixEngine.compute_session_breakdown(s, exam_questions=all_questions)
+        eff_br = bd['conclusion']['effective_branch']
+        skipped_branches = set()
+        if bd['part2_cs']['status'] in ('NOT_SELECTED', 'SKIPPED'):
+            skipped_branches.add('CS')
+        if bd['part2_ict']['status'] in ('NOT_SELECTED', 'SKIPPED'):
+            skipped_branches.add('ICT')
+
+        # Sinh nhận xét tự động sát thực tế HSG (bỏ qua nhánh không làm / không chọn)
         ans_map = answers_by_session.get(s.id, {})
         max_p2_q_nums = []
         weak_p2_q_nums = []
         for q_idx, q in enumerate(part2_questions, start=1):
             q_branch = q.branch or 'COMMON'
-            if q_branch != 'COMMON' and s.selected_branch in ('CS', 'ICT') and q_branch != s.selected_branch:
+            if q_branch != 'COMMON' and q_branch in skipped_branches:
                 continue
             ans = ans_map.get(q.id)
             if ans:
@@ -212,6 +242,8 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
             'username': s.student.username,
             'class_name': _get_student_class_display(s.student),
             'selected_branch': s.selected_branch,
+            'effective_branch': eff_br,
+            'skipped_branches': sorted(list(skipped_branches)),
             'p1_correct': p1_correct,
             'p1_wrong': p1_wrong,
             'p1_total': p1_total_q,
@@ -220,6 +252,10 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
             'p2_correct_subitems': p2_sub,
             'p2_total_subitems': expected_p2_subitems,
             'p2_score': p2_sc,
+            'p2_common': bd['part2_common'],
+            'p2_cs': bd['part2_cs'],
+            'p2_ict': bd['part2_ict'],
+            'conclusion_formula': bd['conclusion']['formula_text'],
             'total_score': round(sc_tot, 2),
             'rank': rank,
             'note': '; '.join(notes),
@@ -297,14 +333,15 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
     # =========================================================================
     part2_question_headers = []
     for q_idx, q in enumerate(part2_questions, start=1):
+        q_cat = resolved_cat_by_qid.get(q.id, q.competency_category or 'PROG_BASIC')
         part2_question_headers.append({
             'question_id': q.id,
             'order_number': q_idx,
             'label': f"Câu {q_idx}",
             'branch': q.branch or 'COMMON',
             'branch_label': _format_branch_label(q.branch or 'COMMON'),
-            'competency_category': q.competency_category,
-            'competency_display': q.get_competency_category_display(),
+            'competency_category': q_cat,
+            'competency_display': cat_display_map.get(q_cat, q.get_competency_category_display()),
         })
 
     part2_matrix_by_student = []
@@ -312,10 +349,11 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
         sid = st['session_id']
         ans_map = answers_by_session.get(sid, {})
         sel_br = st['selected_branch']
+        stu_skipped = set(st.get('skipped_branches') or [])
         cells = []
         for q_idx, q in enumerate(part2_questions, start=1):
             q_br = q.branch or 'COMMON'
-            if q_br != 'COMMON' and sel_br in ('CS', 'ICT') and q_br != sel_br:
+            if q_br != 'COMMON' and q_br in stu_skipped:
                 cells.append({'question_id': q.id, 'skipped': True, 'score': None, 'subitems': None})
             else:
                 ans = ans_map.get(q.id)
@@ -338,11 +376,11 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
     competency_tracker: Dict[str, Dict[str, Any]] = {}
 
     def _track_competency(q_obj, is_wrong_flag: bool, wrong_increment: int = 0, total_increment: int = 0, label: str = ''):
-        cat = q_obj.competency_category or 'PROG_BASIC'
+        cat = resolved_cat_by_qid.get(q_obj.id, q_obj.competency_category or 'PROG_BASIC')
         if cat not in competency_tracker:
             competency_tracker[cat] = {
                 'category': cat,
-                'category_display': q_obj.get_competency_category_display(),
+                'category_display': cat_display_map.get(cat, q_obj.get_competency_category_display()),
                 'total_checks': 0,
                 'wrong_checks': 0,
                 'weak_questions': [],
@@ -408,12 +446,13 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
         if len(snippet) > 90:
             snippet = snippet[:87] + '...'
 
+        q_cat = resolved_cat_by_qid.get(q.id, q.competency_category or 'PROG_BASIC')
         part1_details.append({
             'question_id': q.id,
             'number': q_idx,
             'content_snippet': snippet,
-            'competency_category': q.competency_category,
-            'competency_display': q.get_competency_category_display(),
+            'competency_category': q_cat,
+            'competency_display': cat_display_map.get(q_cat, q.get_competency_category_display()),
             'difficulty_level': q.difficulty_level,
             'difficulty_display': q.get_difficulty_level_display(),
             'observed_level': observed_level,
@@ -444,8 +483,8 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
         key_map = {lbl: ('Đ' if opt.is_correct else 'S') for opt, lbl in sub_keys}
         stu_scores_row = []
         for st in student_summaries:
-            sel_br = st['selected_branch']
-            if q_br != 'COMMON' and sel_br in ('CS', 'ICT') and q_br != sel_br:
+            stu_skipped = set(st.get('skipped_branches') or [])
+            if q_br != 'COMMON' and q_br in stu_skipped:
                 stu_scores_row.append({
                     'student_id': st['student_id'],
                     'skipped': True,
@@ -461,13 +500,14 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
                     'score': round(float(ans.score_awarded), 2) if ans else 0.0,
                 })
 
+        q_cat = resolved_cat_by_qid.get(q.id, q.competency_category or 'PROG_BASIC')
         part2_question_scores.append({
             'question_id': q.id,
             'number': q_idx,
             'label': f"Câu {q_idx}",
             'branch': q_br,
             'branch_label': _format_branch_label(q_br),
-            'competency_display': q.get_competency_category_display(),
+            'competency_display': cat_display_map.get(q_cat, q.get_competency_category_display()),
             'key_a': key_map.get('a', '—'),
             'key_b': key_map.get('b', '—'),
             'key_c': key_map.get('c', '—'),
@@ -489,8 +529,8 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
             wrong_stu_names = []
 
             for st in student_summaries:
-                sel_br = st['selected_branch']
-                if q_br != 'COMMON' and sel_br in ('CS', 'ICT') and q_br != sel_br:
+                stu_skipped = set(st.get('skipped_branches') or [])
+                if q_br != 'COMMON' and q_br in stu_skipped:
                     sub_choices.append({
                         'student_id': st['student_id'],
                         'skipped': True,
@@ -676,22 +716,34 @@ def generate_hsg_excel(report_data: Dict[str, Any]) -> io.BytesIO:
     ws1 = wb.active
     ws1.title = '1. Tong hop & Mo ta'
 
-    ws1.merge_cells('A1:K1')
+    ws1.merge_cells('A1:O1')
     ws1['A1'] = f"BÁO CÁO THỐNG KÊ KẾT QUẢ KIỂM TRA HSG - {report_data['exam_title'].upper()}"
     ws1['A1'].font = font_title
     ws1['A1'].alignment = align_left
 
-    ws1.merge_cells('A2:K2')
+    ws1.merge_cells('A2:O2')
     ws1['A2'] = report_data['scoring_rule_text']
     ws1['A2'].font = font_subtitle
     ws1['A2'].alignment = align_left
 
     # Section I
     r_cur = 4
-    ws1.merge_cells(f'A{r_cur}:K{r_cur}')
+    ws1.merge_cells(f'A{r_cur}:O{r_cur}')
     ws1[f'A{r_cur}'] = 'I. BẢNG TỔNG HỢP ĐIỂM CHI TIẾT VÀ XẾP HẠNG THEO HỌC SINH'
     ws1[f'A{r_cur}'].font = font_section
     ws1[f'A{r_cur}'].fill = fill_section
+
+    def _fmt_hsg_branch(br_obj: Optional[Dict[str, Any]]) -> str:
+        if not br_obj:
+            return '—'
+        st_code = br_obj.get('status')
+        if st_code == 'NO_QUESTIONS':
+            return '—'
+        if st_code == 'NOT_SELECTED':
+            return 'Không chọn'
+        if st_code == 'SKIPPED':
+            return 'Không làm (0đ)'
+        return f"{br_obj['score']:.2f}đ ({br_obj['full_correct_questions']}/{br_obj['total_questions']} câu, {br_obj['correct_subitems']}/{br_obj['total_subitems']} ý)"
 
     r_cur += 1
     headers_i = [
@@ -702,7 +754,12 @@ def generate_hsg_excel(report_data: Dict[str, Any]) -> io.BytesIO:
         f"Tổng ý đúng P.II\n(trên {max_scales['p2_subitems']} ý)",
         f"Điểm Phần II\n(Tối đa {max_scales['part2']}đ)",
         f"TỔNG ĐIỂM\n(Thang {max_scales['total']}đ)",
-        'Xếp hạng', 'Ghi chú đánh giá'
+        'Xếp hạng',
+        'P.II Chung',
+        'P.II CS',
+        'P.II ICT',
+        'Kết luận tính điểm',
+        'Ghi chú đánh giá'
     ]
     for col_idx, h in enumerate(headers_i, start=1):
         c = ws1.cell(row=r_cur, column=col_idx, value=h)
@@ -715,6 +772,10 @@ def generate_hsg_excel(report_data: Dict[str, Any]) -> io.BytesIO:
     stu_start_row = r_cur + 1
     for st in students:
         r_cur += 1
+        cm = st.get('p2_common') or {}
+        cm_txt = f"{cm.get('score', 0):.2f}đ ({cm.get('full_correct_questions', 0)}/{cm.get('total_questions', 0)} câu, {cm.get('correct_subitems', 0)}/{cm.get('total_subitems', 0)} ý)" if cm.get('total_questions', 0) > 0 else '—'
+        eff_br = st.get('effective_branch') or st.get('selected_branch')
+        eff_lbl = 'P.I + Chung + CS' if eff_br == 'CS' else ('P.I + Chung + ICT' if eff_br == 'ICT' else 'P.I + Chung (Bỏ CS/ICT)')
         row_vals = [
             st['stt'],
             st['student_name'],
@@ -726,13 +787,17 @@ def generate_hsg_excel(report_data: Dict[str, Any]) -> io.BytesIO:
             st['p2_score'],
             f"=F{r_cur}+H{r_cur}" if n_stu > 0 else st['total_score'],
             st['rank'],
+            cm_txt,
+            _fmt_hsg_branch(st.get('p2_cs')),
+            _fmt_hsg_branch(st.get('p2_ict')),
+            eff_lbl,
             st['note'],
         ]
         for col_idx, val in enumerate(row_vals, start=1):
             c = ws1.cell(row=r_cur, column=col_idx, value=val)
             c.font = font_bold if col_idx in (2, 9, 10) else font_body
             c.border = border_cell
-            c.alignment = align_left if col_idx in (2, 11) else align_center
+            c.alignment = align_left if col_idx in (2, 15) else align_center
             if st['stt'] % 2 == 0:
                 c.fill = fill_zebra
             if col_idx in (6, 8, 9):
@@ -751,10 +816,14 @@ def generate_hsg_excel(report_data: Dict[str, Any]) -> io.BytesIO:
         ws1.cell(row=r_cur, column=8, value=f"=AVERAGE(H{stu_start_row}:H{stu_end_row})")
         ws1.cell(row=r_cur, column=9, value=f"=AVERAGE(I{stu_start_row}:I{stu_end_row})")
         ws1.cell(row=r_cur, column=10, value='—')
-        ws1.cell(row=r_cur, column=11, value=report_data['descriptive_stats'][4]['comment'])
-        _style_range(ws1, r_cur, r_cur, 1, 11, font=font_bold, fill=fill_summary)
+        ws1.cell(row=r_cur, column=11, value='—')
+        ws1.cell(row=r_cur, column=12, value='—')
+        ws1.cell(row=r_cur, column=13, value='—')
+        ws1.cell(row=r_cur, column=14, value='—')
+        ws1.cell(row=r_cur, column=15, value=report_data['descriptive_stats'][4]['comment'])
+        _style_range(ws1, r_cur, r_cur, 1, 15, font=font_bold, fill=fill_summary)
         ws1.cell(row=r_cur, column=2).alignment = align_left
-        ws1.cell(row=r_cur, column=11).alignment = align_left
+        ws1.cell(row=r_cur, column=15).alignment = align_left
         for col_f in (3, 4, 5, 6, 7, 8, 9):
             ws1.cell(row=r_cur, column=col_f).number_format = '0.00'
 
@@ -845,7 +914,7 @@ def generate_hsg_excel(report_data: Dict[str, Any]) -> io.BytesIO:
             ct.font = font_bold; ct.border = border_cell; ct.alignment = align_center; ct.number_format = '0.00'
 
     # Auto-fit Sheet 1 widths
-    col_widths_1 = {1: 8, 2: 24, 3: 15, 4: 13, 5: 15, 6: 15, 7: 16, 8: 15, 9: 15, 10: 11, 11: 48}
+    col_widths_1 = {1: 8, 2: 24, 3: 15, 4: 13, 5: 15, 6: 15, 7: 16, 8: 15, 9: 15, 10: 11, 11: 22, 12: 22, 13: 22, 14: 22, 15: 48}
     for col_i, w in col_widths_1.items():
         ws1.column_dimensions[get_column_letter(col_i)].width = w
 
