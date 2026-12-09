@@ -50,6 +50,19 @@ class QuestionSerializer(serializers.ModelSerializer):
             'competency_category', 'difficulty_level', 'explanation', 'options'
         ]
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        from .code_sanitizer import sanitize_question_code_fields
+        c, code, lang = sanitize_question_code_fields(
+            data.get('content', ''),
+            data.get('code_snippet', ''),
+            data.get('code_language', 'python'),
+        )
+        data['content'] = c
+        data['code_snippet'] = code
+        data['code_language'] = lang
+        return data
+
     def create(self, validated_data):
         options_data = validated_data.pop('options', [])
         question = Question.objects.create(**validated_data)

@@ -1,6 +1,7 @@
 import random
 from typing import Dict, List, Any
 from .models import Exam, Question, QuestionOption
+from .code_sanitizer import sanitize_question_code_fields
 
 class ExamSecurityService:
     @staticmethod
@@ -59,15 +60,19 @@ class ExamSecurityService:
                     # NOTE: is_correct is intentionally excluded for Zero-Trust!
                 })
 
+            clean_content, clean_code, clean_lang = sanitize_question_code_fields(
+                q.content, q.code_snippet, q.code_language
+            )
+
             return {
                 'id': q.id,
                 'display_number': q_number,
                 'part_type': q.part_type,
                 'branch': q.branch,
                 'point': float(q.point) if q.point is not None else (0.50 if q.part_type == Question.PartType.PART_I else 2.00),  # L3: 0 is falsy, dùng is not None
-                'content': q.content,
-                'code_snippet': q.code_snippet,
-                'code_language': q.code_language,
+                'content': clean_content,
+                'code_snippet': clean_code,
+                'code_language': clean_lang,
                 'competency_category': q.competency_category,
                 'difficulty_level': q.difficulty_level,
                 'options': serialized_options

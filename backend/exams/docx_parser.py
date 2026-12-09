@@ -1795,10 +1795,11 @@ class DocxExamParser:
             if lang in ['css3']: lang = 'css'
             snip_code = match.group(2).rstrip()
             snip_code = SmartCodeFormatter.format_code(snip_code, lang)
-            code_snippets_list.append({
-                'language': lang,
-                'code': snip_code
-            })
+            if snip_code.strip():
+                code_snippets_list.append({
+                    'language': lang,
+                    'code': snip_code
+                })
 
         tag_code_pattern = re.compile(r'\[CODE(?:_|\s+)?([a-zA-Z0-9_\+]*)\]([\s\S]*?)\[/CODE(?:_[a-zA-Z0-9_\+]*)?\]', re.IGNORECASE)
         for match in tag_code_pattern.finditer(raw_prompt_text):
@@ -1808,7 +1809,7 @@ class DocxExamParser:
             if lang in ['css3']: lang = 'css'
             snip_code = match.group(2).rstrip()
             snip_code = SmartCodeFormatter.format_code(snip_code, lang)
-            if not any(s['code'] == snip_code for s in code_snippets_list):
+            if snip_code.strip() and not any(s['code'] == snip_code for s in code_snippets_list):
                 code_snippets_list.append({
                     'language': lang,
                     'code': snip_code
