@@ -64,3 +64,4 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(
             f"[{mode_label}] Hoàn tất: {fixed_questions} Question, {fixed_bank} BankQuestion."
         ))
+

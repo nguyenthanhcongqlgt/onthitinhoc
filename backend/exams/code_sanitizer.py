@@ -143,3 +143,4 @@ def sanitize_question_code_fields(
             clean_snippet = ''
 
     return clean_content, clean_snippet, clean_lang
+

@@ -8,6 +8,36 @@ import { SCHOOL_NAME } from '../config/constants';
 
 export type PlaygroundLanguage = 'html-css' | 'sql' | 'python' | 'cpp';
 
+export interface SqlTableColumnInfo {
+  name: string;
+  type: string;
+  notnull: boolean;
+  pk: boolean;
+  defaultValue: string | null;
+}
+
+export interface SqlTableSnapshot {
+  name: string;
+  columns: SqlTableColumnInfo[];
+  rows: any[][];
+  totalRows: number;
+  truncated: boolean;
+}
+
+export interface SqlDatabaseSnapshot {
+  dbName: string;
+  presetKey: string;
+  tables: SqlTableSnapshot[];
+}
+
+export interface SqlResultTable {
+  index: number;
+  title?: string;
+  columns: string[];
+  rows: any[][];
+  rowCount: number;
+}
+
 export interface ExecutionResult {
   success: boolean;
   stdout?: string;
@@ -20,6 +50,7 @@ export interface ExecutionResult {
     rows: any[][];
     rowCount: number;
   };
+  tableResults?: SqlResultTable[];
   error?: string;
   notice?: string;
 }
@@ -619,6 +650,105 @@ export async function initSqlEngine(presetKey: string = 'hoc_sinh'): Promise<any
   return sqlDbInstance;
 }
 
+function splitSqlStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let current = '';
+  let inSingle = false;
+  let inDouble = false;
+  let inBacktick = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    const next = sql[i + 1] || '';
+
+    if (inLineComment) {
+      current += ch;
+      if (ch === '\n') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      current += ch;
+      if (ch === '*' && next === '/') {
+        current += next;
+        i++;
+        inBlockComment = false;
+      }
+      continue;
+    }
+    if (inSingle) {
+      current += ch;
+      if (ch === "'" && next === "'") {
+        current += next;
+        i++;
+      } else if (ch === "'") {
+        inSingle = false;
+      }
+      continue;
+    }
+    if (inDouble) {
+      current += ch;
+      if (ch === '"' && next === '"') {
+        current += next;
+        i++;
+      } else if (ch === '"') {
+        inDouble = false;
+      }
+      continue;
+    }
+    if (inBacktick) {
+      current += ch;
+      if (ch === '`') inBacktick = false;
+      continue;
+    }
+
+    if (ch === '-' && next === '-') {
+      inLineComment = true;
+      current += ch;
+      continue;
+    }
+    if (ch === '#') {
+      inLineComment = true;
+      current += ch;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      current += ch;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      current += ch;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      current += ch;
+      continue;
+    }
+    if (ch === '`') {
+      inBacktick = true;
+      current += ch;
+      continue;
+    }
+
+    if (ch === ';') {
+      const trimmed = current.trim();
+      if (trimmed) statements.push(trimmed);
+      current = '';
+      continue;
+    }
+
+    current += ch;
+  }
+
+  const tail = current.trim();
+  if (tail) statements.push(tail);
+  return statements;
+}
+
 export async function executeSql(query: string, presetKey: string = 'hoc_sinh'): Promise<ExecutionResult> {
   const startTime = performance.now();
   try {
@@ -631,87 +761,136 @@ export async function executeSql(query: string, presetKey: string = 'hoc_sinh'):
       return { success: false, error: 'Câu lệnh SQL trống.' };
     }
 
-    // --- HeidiSQL / MySQL Compatibility Preprocessor ---
-    // 1. Support MySQL comments starting with '#'
-    let processed = trimmed.replace(/(^|\n)\s*#(.*)/g, '$1--$2');
+    const notices: string[] = [];
+    const tableResults: SqlResultTable[] = [];
+    const rawStatements = splitSqlStatements(trimmed);
+    let executedNonEmptyCount = 0;
 
-    let notice: string | undefined = undefined;
+    for (const rawStmt of rawStatements) {
+      // 1. Support MySQL comments starting with '#'
+      let processed = rawStmt.replace(/(^|\n)\s*#(.*)/g, '$1--$2');
 
-    // 2. Intercept CREATE DATABASE [IF NOT EXISTS] <name>;
-    const createDbRegex = /CREATE\s+(?:DATABASE|SCHEMA)\s+(?:IF\s+NOT\s+EXISTS\s+)?([`"']?[\w]+[`"']?)\s*;?/gi;
-    const createDbMatch = createDbRegex.exec(processed);
-    if (createDbMatch) {
-      const dbName = createDbMatch[1].replace(/[`"']/g, '');
-      currentDbName = dbName;
-      // Initialize a clean database instance in memory for this database
-      const initSqlJs = (window as any).initSqlJs;
-      if (initSqlJs) {
-        const SQL = await initSqlJs({
-          locateFile: (file: string) => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.8.0/${file}`,
-        });
-        sqlDbInstance = new SQL.Database();
+      // 2. Intercept CREATE DATABASE [IF NOT EXISTS] <name>
+      const createDbRegex = /CREATE\s+(?:DATABASE|SCHEMA)\s+(?:IF\s+NOT\s+EXISTS\s+)?([`"']?[\w]+[`"']?)\s*;?/gi;
+      const createDbMatch = createDbRegex.exec(processed);
+      if (createDbMatch) {
+        const dbName = createDbMatch[1].replace(/[`"']/g, '');
+        currentDbName = dbName;
+        const initSqlJs = (window as any).initSqlJs;
+        if (initSqlJs) {
+          const SQL = await initSqlJs({
+            locateFile: (file: string) => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.8.0/${file}`,
+          });
+          sqlDbInstance = new SQL.Database();
+        }
+        notices.push(
+          `⚡ [HeidiSQL / SGK Kết nối tri thức]: Đã khởi tạo cơ sở dữ liệu '${dbName}' thành công trong bộ nhớ tạm (In-Memory). Dữ liệu sẽ tự giải phóng khi bạn đóng trình duyệt.`
+        );
+        processed = processed.replace(createDbRegex, '');
+        executedNonEmptyCount++;
       }
-      notice = `⚡ [HeidiSQL / SGK Kết nối tri thức]: Đã khởi tạo cơ sở dữ liệu '${dbName}' thành công trong bộ nhớ tạm (In-Memory). Dữ liệu sẽ tự giải phóng khi bạn đóng trình duyệt.`;
-      processed = processed.replace(createDbRegex, '');
-    }
 
-    // 3. Intercept USE <name>;
-    const useDbRegex = /USE\s+([`"']?[\w]+[`"']?)\s*;?/gi;
-    const useDbMatch = useDbRegex.exec(processed);
-    if (useDbMatch) {
-      const dbName = useDbMatch[1].replace(/[`"']/g, '');
-      currentDbName = dbName;
-      if (!notice) {
-        notice = `ℹ️ [HeidiSQL]: Đang làm việc trên cơ sở dữ liệu '${dbName}'.`;
+      // 3. Intercept USE <name>
+      const useDbRegex = /USE\s+([`"']?[\w]+[`"']?)\s*;?/gi;
+      const useDbMatch = useDbRegex.exec(processed);
+      if (useDbMatch) {
+        const dbName = useDbMatch[1].replace(/[`"']/g, '');
+        currentDbName = dbName;
+        notices.push(`ℹ️ [HeidiSQL]: Đang làm việc trên cơ sở dữ liệu '${dbName}'.`);
+        processed = processed.replace(useDbRegex, '');
+        executedNonEmptyCount++;
       }
-      processed = processed.replace(useDbRegex, '');
+
+      // 4. Intercept SHOW DATABASES
+      processed = processed.replace(/\bSHOW\s+DATABASES\s*;?/gi, `SELECT '${currentDbName}' AS 'Database';`);
+
+      // 5. Intercept SHOW TABLES
+      processed = processed.replace(
+        /\bSHOW\s+TABLES\s*;?/gi,
+        `SELECT name AS Tables_in_${currentDbName || 'database'} FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';`
+      );
+
+      // 6. Intercept DESCRIBE <table> or DESC <table>
+      let isDescribe = false;
+      let describeTable = '';
+      const descRegex = /\b(?:DESCRIBE|DESC)\s+([`"']?[\w]+[`"']?)\s*;?/gi;
+      const descMatch = descRegex.exec(processed);
+      if (descMatch) {
+        isDescribe = true;
+        describeTable = descMatch[1].replace(/[`"']/g, '');
+        processed = processed.replace(descRegex, `PRAGMA table_info(${describeTable});`);
+      }
+
+      // 7. Normalize MySQL AUTO_INCREMENT to SQLite AUTOINCREMENT
+      processed = processed.replace(/\bINT(?:EGER)?\s+AUTO_INCREMENT\s+PRIMARY\s+KEY\b/gi, 'INTEGER PRIMARY KEY AUTOINCREMENT');
+      processed = processed.replace(/\bINT(?:EGER)?\s+PRIMARY\s+KEY\s+AUTO_INCREMENT\b/gi, 'INTEGER PRIMARY KEY AUTOINCREMENT');
+      processed = processed.replace(/\bAUTO_INCREMENT\b/gi, 'AUTOINCREMENT');
+
+      // Strip SQL comments to check if any actual statement remains
+      const noComments = processed
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/--.*$/gm, '')
+        .trim();
+      if (!noComments) {
+        continue;
+      }
+
+      executedNonEmptyCount++;
+      const resList = sqlDbInstance.exec(processed.trim());
+      if (!resList || resList.length === 0) {
+        continue;
+      }
+
+      const stmtLabel = rawStmt
+        .replace(/\/\*[\s\S]*?\*\//g, ' ')
+        .replace(/(^|\n)\s*(?:--|#)[^\n]*/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      for (const item of resList) {
+        if (isDescribe && item.columns.includes('cid') && item.columns.includes('name')) {
+          const nameIdx = item.columns.indexOf('name');
+          const typeIdx = item.columns.indexOf('type');
+          const notnullIdx = item.columns.indexOf('notnull');
+          const dfltIdx = item.columns.indexOf('dflt_value');
+          const pkIdx = item.columns.indexOf('pk');
+
+          const formattedColumns = ['Field', 'Type', 'Null', 'Key', 'Default'];
+          const formattedRows = item.values.map((row: any[]) => [
+            row[nameIdx],
+            row[typeIdx] || 'TEXT',
+            row[notnullIdx] === 1 ? 'NO' : 'YES',
+            row[pkIdx] >= 1 ? 'PRI' : '',
+            row[dfltIdx] !== null && row[dfltIdx] !== undefined ? String(row[dfltIdx]) : 'NULL',
+          ]);
+
+          tableResults.push({
+            index: tableResults.length + 1,
+            title: `Cấu trúc bảng '${describeTable}'`,
+            columns: formattedColumns,
+            rows: formattedRows,
+            rowCount: formattedRows.length,
+          });
+        } else {
+          tableResults.push({
+            index: tableResults.length + 1,
+            title: stmtLabel || undefined,
+            columns: item.columns,
+            rows: item.values,
+            rowCount: item.values.length,
+          });
+        }
+      }
     }
 
-    // 4. Intercept SHOW DATABASES;
-    processed = processed.replace(/\bSHOW\s+DATABASES\s*;?/gi, `SELECT '${currentDbName}' AS 'Database';`);
-
-    // 5. Intercept SHOW TABLES;
-    processed = processed.replace(
-      /\bSHOW\s+TABLES\s*;?/gi,
-      `SELECT name AS Tables_in_${currentDbName || 'database'} FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';`
-    );
-
-    // 6. Intercept DESCRIBE <table>; or DESC <table>;
-    let isDescribe = false;
-    let describeTable = '';
-    const descRegex = /\b(?:DESCRIBE|DESC)\s+([`"']?[\w]+[`"']?)\s*;?/gi;
-    const descMatch = descRegex.exec(processed);
-    if (descMatch) {
-      isDescribe = true;
-      describeTable = descMatch[1].replace(/[`"']/g, '');
-      processed = processed.replace(descRegex, `PRAGMA table_info(${describeTable});`);
-    }
-
-    // 7. Normalize MySQL AUTO_INCREMENT to SQLite AUTOINCREMENT
-    processed = processed.replace(/\bINT(?:EGER)?\s+AUTO_INCREMENT\s+PRIMARY\s+KEY\b/gi, 'INTEGER PRIMARY KEY AUTOINCREMENT');
-    processed = processed.replace(/\bINT(?:EGER)?\s+PRIMARY\s+KEY\s+AUTO_INCREMENT\b/gi, 'INTEGER PRIMARY KEY AUTOINCREMENT');
-    processed = processed.replace(/\bAUTO_INCREMENT\b/gi, 'AUTOINCREMENT');
-
-    const cleanSql = processed.trim();
-    const duration = (performance.now() - startTime).toFixed(1);
-
-    // If query only contained CREATE DATABASE or USE, without additional statements
-    if (!cleanSql) {
-      return {
-        success: true,
-        notice,
-        stdout: notice
-          ? `${notice}\n\n✓ Bạn có thể tiếp tục nhập lệnh CREATE TABLE để tạo các bảng dữ liệu theo bài thực hành.`
-          : `Thực thi thành công trong ${duration}ms.`,
-        time: `${duration}ms`,
-        tableData: { columns: [], rows: [], rowCount: 0 },
-      };
-    }
-
-    const results = sqlDbInstance.exec(cleanSql);
     const totalDuration = (performance.now() - startTime).toFixed(1);
+    const notice = notices.length > 0 ? Array.from(new Set(notices)).join('\n') : undefined;
 
-    if (!results || results.length === 0) {
+    if (executedNonEmptyCount === 0) {
+      return { success: false, error: 'Câu lệnh SQL chỉ chứa chú thích hoặc rỗng.' };
+    }
+
+    if (tableResults.length === 0) {
       return {
         success: true,
         notice,
@@ -720,56 +899,28 @@ export async function executeSql(query: string, presetKey: string = 'hoc_sinh'):
           : `Thực thi thành công trong ${totalDuration}ms. (Câu lệnh DDL/DML đã hoàn tất. Bạn có thể dùng SELECT để xem dữ liệu).`,
         time: `${totalDuration}ms`,
         tableData: { columns: [], rows: [], rowCount: 0 },
+        tableResults: [],
       };
     }
 
-    // Choose the last result that returned data (usually the final SELECT or DESCRIBE)
-    const activeResult = results[results.length - 1];
-
-    // Format DESCRIBE results like HeidiSQL
-    if (isDescribe && activeResult.columns.includes('cid') && activeResult.columns.includes('name')) {
-      const nameIdx = activeResult.columns.indexOf('name');
-      const typeIdx = activeResult.columns.indexOf('type');
-      const notnullIdx = activeResult.columns.indexOf('notnull');
-      const dfltIdx = activeResult.columns.indexOf('dflt_value');
-      const pkIdx = activeResult.columns.indexOf('pk');
-
-      const formattedColumns = ['Field', 'Type', 'Null', 'Key', 'Default'];
-      const formattedRows = activeResult.values.map((row: any[]) => [
-        row[nameIdx],
-        row[typeIdx] || 'TEXT',
-        row[notnullIdx] === 1 ? 'NO' : 'YES',
-        row[pkIdx] >= 1 ? 'PRI' : '',
-        row[dfltIdx] !== null && row[dfltIdx] !== undefined ? String(row[dfltIdx]) : 'NULL',
-      ]);
-
-      return {
-        success: true,
-        notice,
-        stdout: notice
-          ? `${notice}\n\n✓ Cấu trúc bảng '${describeTable}' (chuẩn HeidiSQL):`
-          : `Cấu trúc bảng '${describeTable}' (chuẩn HeidiSQL) - ${totalDuration}ms`,
-        time: `${totalDuration}ms`,
-        tableData: {
-          columns: formattedColumns,
-          rows: formattedRows,
-          rowCount: formattedRows.length,
-        },
-      };
-    }
+    const lastTable = tableResults[tableResults.length - 1];
+    const totalRows = tableResults.reduce((sum, t) => sum + t.rowCount, 0);
+    const summaryLine =
+      tableResults.length > 1
+        ? `Trả về ${tableResults.length} bảng kết quả (tổng ${totalRows} hàng) trong ${totalDuration}ms.`
+        : `Trả về ${lastTable.rowCount} hàng trong ${totalDuration}ms.`;
 
     return {
       success: true,
       notice,
-      stdout: notice
-        ? `${notice}\n\n✓ Trả về ${activeResult.values.length} hàng kết quả trong ${totalDuration}ms.`
-        : `Trả về ${activeResult.values.length} hàng trong ${totalDuration}ms.`,
+      stdout: notice ? `${notice}\n\n✓ ${summaryLine}` : summaryLine,
       time: `${totalDuration}ms`,
       tableData: {
-        columns: activeResult.columns,
-        rows: activeResult.values,
-        rowCount: activeResult.values.length,
+        columns: lastTable.columns,
+        rows: lastTable.rows,
+        rowCount: lastTable.rowCount,
       },
+      tableResults,
     };
   } catch (err: any) {
     return {
@@ -778,6 +929,113 @@ export async function executeSql(query: string, presetKey: string = 'hoc_sinh'):
       time: `${(performance.now() - startTime).toFixed(1)}ms`,
     };
   }
+}
+
+const SQL_MUTATING_KEYWORDS = new Set([
+  'CREATE',
+  'INSERT',
+  'UPDATE',
+  'DELETE',
+  'ALTER',
+  'DROP',
+  'TRUNCATE',
+  'REPLACE',
+]);
+
+/**
+ * Phân loại chuỗi lệnh SQL: xác định xem lô lệnh có chứa thao tác làm thay đổi cấu trúc/dữ liệu CSDL hay không.
+ */
+export function classifySqlBatch(sql: string): { isMutating: boolean; commandLabel: string } {
+  const withoutCommentsAndStrings = sql
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/(^|\n)\s*#.*$/gm, '$1 ')
+    .replace(/--.*$/gm, ' ')
+    .replace(/'(?:''|[^'])*'/g, "''")
+    .replace(/"(?:""|[^"])*"/g, '""');
+
+  const statements = withoutCommentsAndStrings
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const keywords: string[] = [];
+  for (const stmt of statements) {
+    const match = /^([A-Za-z_]+)/.exec(stmt);
+    if (match) {
+      keywords.push(match[1].toUpperCase());
+    }
+  }
+
+  const isMutating = keywords.some((kw) => SQL_MUTATING_KEYWORDS.has(kw));
+  const uniqueKeywords = Array.from(new Set(keywords));
+  const commandLabel =
+    uniqueKeywords.length === 0
+      ? 'SQL'
+      : uniqueKeywords.length === 1
+      ? uniqueKeywords[0]
+      : uniqueKeywords.slice(0, 2).join('+');
+
+  return { isMutating, commandLabel };
+}
+
+/**
+ * Lấy ảnh chụp tất cả các bảng, cấu trúc cột và dữ liệu hiện có trong CSDL SQLite (sql.js).
+ */
+export async function getSqlDatabaseSnapshot(
+  presetKey: string = currentPresetKey,
+  maxRowsPerTable: number = 200
+): Promise<SqlDatabaseSnapshot> {
+  if (!sqlDbInstance) {
+    await initSqlEngine(presetKey);
+  }
+
+  const tables: SqlTableSnapshot[] = [];
+  const listRes = sqlDbInstance.exec(
+    `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY rowid;`
+  );
+  const tableNames: string[] =
+    listRes?.[0]?.values?.map((row: any[]) => String(row[0])).filter(Boolean) || [];
+
+  for (const tableName of tableNames) {
+    const safeIdent = `"${tableName.replace(/"/g, '""')}"`;
+
+    const infoRes = sqlDbInstance.exec(`PRAGMA table_info(${safeIdent});`);
+    const infoRows: any[][] = infoRes?.[0]?.values || [];
+    const infoCols: string[] = infoRes?.[0]?.columns || [];
+    const idxName = infoCols.indexOf('name');
+    const idxType = infoCols.indexOf('type');
+    const idxNotNull = infoCols.indexOf('notnull');
+    const idxDflt = infoCols.indexOf('dflt_value');
+    const idxPk = infoCols.indexOf('pk');
+
+    const columns: SqlTableColumnInfo[] = infoRows.map((r) => ({
+      name: String(r[idxName] ?? ''),
+      type: String(r[idxType] || 'TEXT'),
+      notnull: r[idxNotNull] === 1,
+      pk: Number(r[idxPk] || 0) >= 1,
+      defaultValue: r[idxDflt] !== null && r[idxDflt] !== undefined ? String(r[idxDflt]) : null,
+    }));
+
+    const countRes = sqlDbInstance.exec(`SELECT COUNT(*) FROM ${safeIdent};`);
+    const totalRows = Number(countRes?.[0]?.values?.[0]?.[0] ?? 0);
+
+    const dataRes = sqlDbInstance.exec(`SELECT * FROM ${safeIdent} LIMIT ${maxRowsPerTable};`);
+    const rows: any[][] = dataRes?.[0]?.values || [];
+
+    tables.push({
+      name: tableName,
+      columns,
+      rows,
+      totalRows,
+      truncated: totalRows > rows.length,
+    });
+  }
+
+  return {
+    dbName: currentDbName,
+    presetKey: currentPresetKey,
+    tables,
+  };
 }
 
 // Helpers to safely convert UTF-8 <-> Base64 (supporting Vietnamese & non-ASCII)

@@ -20,21 +20,30 @@ import {
   Download,
   Info,
   Trash2,
+  History,
+  ArrowRightCircle,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ThemeToggle } from '../components/common/ThemeToggle';
 import { CodeEditor } from '../components/common/CodeEditor';
 import { ConfirmModal } from '../components/common/ConfirmModal';
+import { SqlTablesExplorer } from '../components/playground/SqlTablesExplorer';
+import { SqlExecutedHistory, SqlExecutedEntry } from '../components/playground/SqlExecutedHistory';
+import { SqlQueryResultsView } from '../components/playground/SqlQueryResultsView';
 import { toast } from 'sonner';
 import {
   PlaygroundLanguage,
   ExecutionResult,
+  SqlDatabaseSnapshot,
   SQL_PRESETS,
   CODE_SAMPLES,
   executeSql,
   executeJudge0,
   buildHtmlPreviewDocument,
   initSqlEngine,
+  getSqlDatabaseSnapshot,
+  classifySqlBatch,
+  getActiveDbName,
 } from '../services/codeRunner';
 
 export const CodePlayground: React.FC = () => {
@@ -68,9 +77,33 @@ export const CodePlayground: React.FC = () => {
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [result, setResult] = useState<ExecutionResult | null>(null);
   const [sqlPreset, setSqlPreset] = useState<string>('hoc_sinh');
+  const [sqlViewTab, setSqlViewTab] = useState<'editor' | 'history'>('editor');
+  const [sqlHistory, setSqlHistory] = useState<SqlExecutedEntry[]>([]);
+  const [sqlSnapshot, setSqlSnapshot] = useState<SqlDatabaseSnapshot | null>(null);
+  const [isLoadingTables, setIsLoadingTables] = useState<boolean>(false);
+  const [lastExecutedReadSql, setLastExecutedReadSql] = useState<{ sql: string; summary: string } | null>(null);
+  const [sqlMovedHint, setSqlMovedHint] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
   const [activeHtmlTab, setActiveHtmlTab] = useState<'html' | 'css'>('html');
   const [isConfirmClearOpen, setIsConfirmClearOpen] = useState(false);
+
+  const refreshSqlSnapshot = async (preset: string = sqlPreset) => {
+    setIsLoadingTables(true);
+    try {
+      const snap = await getSqlDatabaseSnapshot(preset);
+      setSqlSnapshot(snap);
+    } catch {
+      // Ignore transient WASM load errors while switching tabs
+    } finally {
+      setIsLoadingTables(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeLang === 'sql') {
+      refreshSqlSnapshot(sqlPreset);
+    }
+  }, [activeLang]);
 
   useEffect(() => {
     if (queryCode && queryCode.trim()) {
@@ -105,6 +138,11 @@ export const CodePlayground: React.FC = () => {
         setShowStdin(true);
       }
       setResult(null);
+      setLastExecutedReadSql(null);
+      setSqlMovedHint(null);
+      if (lang === 'sql') {
+        setSqlViewTab('editor');
+      }
     }
   };
 
@@ -115,6 +153,9 @@ export const CodePlayground: React.FC = () => {
   };
 
   const handleRunCode = async () => {
+    if (activeLang === 'sql' && sqlViewTab === 'history') {
+      return;
+    }
     setIsRunning(true);
     setResult(null);
 
@@ -128,6 +169,48 @@ export const CodePlayground: React.FC = () => {
       } else if (activeLang === 'sql') {
         const res = await executeSql(code, sqlPreset);
         setResult(res);
+        await refreshSqlSnapshot(sqlPreset);
+
+        if (res.success) {
+          const { isMutating, commandLabel } = classifySqlBatch(code);
+          const trimmedSql = code.trim();
+          const timeStr = new Date().toLocaleTimeString('vi-VN');
+          const totalResultRows =
+            res.tableResults && res.tableResults.length > 0
+              ? res.tableResults.reduce((acc, t) => acc + t.rowCount, 0)
+              : res.tableData?.rowCount ?? 0;
+          const summaryText =
+            res.tableResults && res.tableResults.length > 1
+              ? `Trả về ${res.tableResults.length} bảng kết quả (tổng ${totalResultRows} hàng)`
+              : res.tableData && res.tableData.columns.length > 0
+              ? `Trả về ${res.tableData.rowCount} hàng`
+              : `Thực thi thành công (${res.time || '0ms'})`;
+
+          if (isMutating) {
+            setSqlHistory((prev) => [
+              ...prev,
+              {
+                id: `${Date.now()}-${prev.length + 1}`,
+                stepNumber: prev.length + 1,
+                sql: trimmedSql,
+                commandLabel,
+                executedAt: timeStr,
+                dbName: getActiveDbName(),
+                summary: summaryText,
+                autoMoved: true,
+              },
+            ]);
+            setCode('');
+            setLastExecutedReadSql(null);
+            setSqlMovedHint(
+              `Đã chạy xong lệnh ${commandLabel} và tự chuyển sang mục "Lệnh đã chạy" (không chạy lại).`
+            );
+            toast.success(`Đã chạy ${commandLabel} và chuyển sang mục "Lệnh đã chạy".`);
+          } else {
+            setLastExecutedReadSql({ sql: trimmedSql, summary: summaryText });
+            setSqlMovedHint(null);
+          }
+        }
       } else if (activeLang === 'python') {
         const res = await executeJudge0(code, 'python', stdin);
         setResult(res);
@@ -145,10 +228,56 @@ export const CodePlayground: React.FC = () => {
     }
   };
 
+  const handleMoveSqlToHistory = () => {
+    const trimmedSql = code.trim();
+    if (!trimmedSql || !lastExecutedReadSql || trimmedSql !== lastExecutedReadSql.sql) {
+      return;
+    }
+    const { commandLabel } = classifySqlBatch(trimmedSql);
+    setSqlHistory((prev) => [
+      ...prev,
+      {
+        id: `${Date.now()}-${prev.length + 1}`,
+        stepNumber: prev.length + 1,
+        sql: trimmedSql,
+        commandLabel,
+        executedAt: new Date().toLocaleTimeString('vi-VN'),
+        dbName: getActiveDbName(),
+        summary: lastExecutedReadSql.summary,
+        autoMoved: false,
+      },
+    ]);
+    setCode('');
+    setLastExecutedReadSql(null);
+    setSqlMovedHint(`Đã chuyển lệnh ${commandLabel} sang mục "Lệnh đã chạy".`);
+    toast.success(`Đã chuyển lệnh ${commandLabel} sang mục "Lệnh đã chạy".`);
+  };
+
+  const handleSqlPresetChange = async (nextPreset: string) => {
+    setSqlPreset(nextPreset);
+    setSqlHistory([]);
+    setLastExecutedReadSql(null);
+    setSqlMovedHint(null);
+    setSqlViewTab('editor');
+    setResult(null);
+    try {
+      await initSqlEngine(nextPreset);
+      await refreshSqlSnapshot(nextPreset);
+    } catch (e: any) {
+      toast.error(e.message);
+    }
+  };
+
   const handleResetSqlDb = async () => {
     try {
       await initSqlEngine(sqlPreset);
-      handleRunCode();
+      setSqlHistory([]);
+      setLastExecutedReadSql(null);
+      setSqlMovedHint(null);
+      setSqlViewTab('editor');
+      setResult(null);
+      await refreshSqlSnapshot(sqlPreset);
+      toast.success('Đã khôi phục dữ liệu ban đầu của CSDL.');
     } catch (e: any) {
       toast.error(e.message);
     }
@@ -338,10 +467,7 @@ export const CodePlayground: React.FC = () => {
                   <span className="text-[11px] font-semibold text-slate-400">CSDL Mẫu:</span>
                   <select
                     value={sqlPreset}
-                    onChange={(e) => {
-                      setSqlPreset(e.target.value);
-                      initSqlEngine(e.target.value);
-                    }}
+                    onChange={(e) => handleSqlPresetChange(e.target.value)}
                     className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-emerald-400 font-semibold focus:outline-none"
                   >
                     <option value="empty">➕ CSDL Trống (Tự tạo theo SGK KNTT)</option>
@@ -400,15 +526,32 @@ export const CodePlayground: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleClearCode}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-700/80 bg-slate-800 text-slate-300 hover:text-rose-300 hover:border-rose-500/50 hover:bg-rose-950/40 transition-all shadow-xs"
-                title="Xóa sạch mã nguồn để bắt đầu viết mới"
-              >
-                <Trash2 className="h-3.5 w-3.5 text-rose-400" />
-                <span className="text-xs font-semibold">Xóa sạch</span>
-              </button>
+              {!(activeLang === 'sql' && sqlViewTab === 'history') && (
+                <button
+                  type="button"
+                  onClick={handleClearCode}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-700/80 bg-slate-800 text-slate-300 hover:text-rose-300 hover:border-rose-500/50 hover:bg-rose-950/40 transition-all shadow-xs"
+                  title="Xóa sạch mã nguồn để bắt đầu viết mới"
+                >
+                  <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                  <span className="text-xs font-semibold">Xóa sạch</span>
+                </button>
+              )}
+
+              {activeLang === 'sql' &&
+                sqlViewTab === 'editor' &&
+                lastExecutedReadSql &&
+                code.trim() === lastExecutedReadSql.sql && (
+                  <button
+                    type="button"
+                    onClick={handleMoveSqlToHistory}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 font-bold text-xs transition-all"
+                    title="Chuyển câu lệnh SELECT đã chạy này sang mục Lệnh đã chạy (không chạy lại)"
+                  >
+                    <ArrowRightCircle className="h-3.5 w-3.5" />
+                    <span className="hidden md:inline">Chuyển sang Đã chạy</span>
+                  </button>
+                )}
 
               <button
                 type="button"
@@ -423,7 +566,12 @@ export const CodePlayground: React.FC = () => {
               <button
                 type="button"
                 onClick={handleRunCode}
-                disabled={isRunning}
+                disabled={isRunning || (activeLang === 'sql' && sqlViewTab === 'history')}
+                title={
+                  activeLang === 'sql' && sqlViewTab === 'history'
+                    ? "Đang xem mục Lệnh đã chạy (chỉ xem, không chạy lại). Chuyển về tab 'Lệnh đang soạn' để chạy lệnh mới."
+                    : 'Thực thi mã nguồn'
+                }
                 className="flex items-center gap-1.5 px-5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs shadow-lg shadow-emerald-600/30 transition-all disabled:opacity-50"
               >
                 <Play className={`h-3.5 w-3.5 fill-white ${isRunning ? 'animate-spin' : ''}`} />
@@ -474,49 +622,110 @@ export const CodePlayground: React.FC = () => {
                       Mã CSS
                     </button>
                   </div>
+                    ) : activeLang === 'sql' ? (
+                  <div className="flex items-center gap-1 rounded-lg bg-slate-900 p-0.5 border border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setSqlViewTab('editor')}
+                      className={`px-3 py-1 rounded-md font-bold transition-colors ${
+                        sqlViewTab === 'editor' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      ✏️ Lệnh đang soạn ({lineCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSqlViewTab('history')}
+                      className={`flex items-center gap-1.5 px-3 py-1 rounded-md font-bold transition-colors ${
+                        sqlViewTab === 'history' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <History className="h-3.5 w-3.5" />
+                      <span>Lệnh đã chạy ({sqlHistory.length})</span>
+                    </button>
+                  </div>
                 ) : (
                   <span className="font-mono text-slate-400 text-xs">
                     Mã nguồn ({lineCount} dòng)
                   </span>
                 )}
 
-                <button
-                  type="button"
-                  onClick={handleClearCode}
-                  className="flex items-center gap-1 text-[11px] text-slate-400 hover:text-rose-400 transition-colors font-sans"
-                  title="Xóa sạch code hiện tại"
-                >
-                  <Trash2 className="h-3 w-3 text-rose-400" />
-                  <span>Xóa sạch</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  {activeLang === 'sql' &&
+                    sqlViewTab === 'editor' &&
+                    lastExecutedReadSql &&
+                    code.trim() === lastExecutedReadSql.sql && (
+                      <button
+                        type="button"
+                        onClick={handleMoveSqlToHistory}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-500/50 bg-amber-500/15 text-[11px] font-bold text-amber-300 hover:bg-amber-500/25 transition-colors"
+                        title="Chuyển câu lệnh SELECT đã chạy này sang mục Lệnh đã chạy (chỉ xem) và dọn ô soạn thảo"
+                      >
+                        <ArrowRightCircle className="h-3.5 w-3.5" />
+                        <span>Chuyển sang Đã chạy</span>
+                      </button>
+                    )}
+
+                  {!(activeLang === 'sql' && sqlViewTab === 'history') && (
+                    <button
+                      type="button"
+                      onClick={handleClearCode}
+                      className="flex items-center gap-1 text-[11px] text-slate-400 hover:text-rose-400 transition-colors font-sans"
+                      title="Xóa sạch code hiện tại"
+                    >
+                      <Trash2 className="h-3 w-3 text-rose-400" />
+                      <span>Xóa sạch</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <div className="flex-1 flex min-h-0 overflow-hidden relative">
-                <CodeEditor
-                  value={activeLang === 'html-css' && activeHtmlTab === 'css' ? cssCode : code}
-                  onChange={(val) => {
-                    if (activeLang === 'html-css' && activeHtmlTab === 'css') {
-                      setCssCode(val);
-                    } else {
-                      setCode(val);
+              {activeLang === 'sql' && sqlViewTab === 'editor' && sqlMovedHint && (
+                <div className="flex items-center justify-between gap-2 px-4 py-1.5 bg-emerald-950/60 border-b border-emerald-800/60 text-[11px] text-emerald-300">
+                  <span>✓ {sqlMovedHint}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSqlViewTab('history')}
+                    className="underline font-bold text-amber-300 hover:text-amber-200 shrink-0"
+                  >
+                    Xem lệnh đã chạy ({sqlHistory.length})
+                  </button>
+                </div>
+              )}
+
+              {activeLang === 'sql' && sqlViewTab === 'history' ? (
+                <SqlExecutedHistory entries={sqlHistory} />
+              ) : (
+                <div className="flex-1 flex min-h-0 overflow-hidden relative">
+                  <CodeEditor
+                    value={activeLang === 'html-css' && activeHtmlTab === 'css' ? cssCode : code}
+                    onChange={(val) => {
+                      if (activeLang === 'html-css' && activeHtmlTab === 'css') {
+                        setCssCode(val);
+                      } else {
+                        setCode(val);
+                        if (activeLang === 'sql' && sqlMovedHint && val.trim()) {
+                          setSqlMovedHint(null);
+                        }
+                      }
+                    }}
+                    language={activeLang === 'html-css' ? activeHtmlTab : activeLang}
+                    onRun={handleRunCode}
+                    onClear={handleClearCode}
+                    placeholder={
+                      activeLang === 'sql'
+                        ? '-- Nhập câu lệnh SQL tiếp theo (SELECT, CREATE TABLE, INSERT, UPDATE...)'
+                        : activeLang === 'cpp'
+                        ? '// Nhập mã nguồn C++ (#include <iostream>...)'
+                        : activeLang === 'python'
+                        ? '# Nhập mã nguồn Python (def solve(): ...)'
+                        : activeHtmlTab === 'css'
+                        ? '/* Nhập quy tắc CSS (selector { property: value; }) */'
+                        : '<!-- Nhập cấu trúc mã HTML -->'
                     }
-                  }}
-                  language={activeLang === 'html-css' ? activeHtmlTab : activeLang}
-                  onRun={handleRunCode}
-                  onClear={handleClearCode}
-                  placeholder={
-                    activeLang === 'sql'
-                      ? '-- Nhập câu lệnh truy vấn SQL (SELECT, INSERT, UPDATE...)'
-                      : activeLang === 'cpp'
-                      ? '// Nhập mã nguồn C++ (#include <iostream>...)'
-                      : activeLang === 'python'
-                      ? '# Nhập mã nguồn Python (def solve(): ...)'
-                      : activeHtmlTab === 'css'
-                      ? '/* Nhập quy tắc CSS (selector { property: value; }) */'
-                      : '<!-- Nhập cấu trúc mã HTML -->'
-                  }
-                />
-              </div>
+                  />
+                </div>
+              )}
             </div>
 
             {/* Right: Output Pane */}
@@ -556,69 +765,7 @@ export const CodePlayground: React.FC = () => {
                     />
                   </div>
                 ) : activeLang === 'sql' ? (
-                  <div className="space-y-3">
-                    {result?.notice && (
-                      <div className="p-3.5 rounded-2xl bg-blue-950/50 border border-blue-800/80 text-blue-200 text-xs flex items-start gap-2.5 shadow-sm">
-                        <Info className="h-4 w-4 text-blue-400 shrink-0 mt-0.5" />
-                        <div className="font-sans leading-relaxed whitespace-pre-line">{result.notice}</div>
-                      </div>
-                    )}
-
-                    {result?.error && (
-                      <div className="p-3.5 rounded-2xl bg-red-950/50 border border-red-800/80 text-red-300 text-xs flex items-start gap-2.5">
-                        <AlertCircle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
-                        <div className="font-mono">{result.error}</div>
-                      </div>
-                    )}
-
-                    {result?.tableData && result.tableData.columns.length > 0 ? (
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between text-xs text-slate-400">
-                          <span className="font-semibold text-emerald-400">
-                            ✓ Trả về {result.tableData.rowCount} hàng kết quả
-                          </span>
-                        </div>
-                        <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900/60 shadow-md">
-                          <table className="w-full text-left text-xs font-mono">
-                            <thead className="bg-slate-900 border-b border-slate-800 text-slate-300 font-bold">
-                              <tr>
-                                <th className="px-3 py-2 text-slate-400 text-center w-10">#</th>
-                                {result.tableData.columns.map((col, idx) => (
-                                  <th key={idx} className="px-3.5 py-2.5 border-r border-slate-800/60 last:border-r-0">
-                                    {col}
-                                  </th>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-800/60">
-                              {result.tableData.rows.map((row, rIdx) => (
-                                <tr key={rIdx} className="hover:bg-slate-800/40 transition-colors">
-                                  <td className="px-3 py-2 text-slate-400 text-center text-[11px]">{rIdx + 1}</td>
-                                  {row.map((val, cIdx) => (
-                                    <td
-                                      key={cIdx}
-                                      className="px-3.5 py-2 border-r border-slate-800/40 last:border-r-0 text-slate-200"
-                                    >
-                                      {val !== null && val !== undefined ? String(val) : <span className="text-slate-400 italic">NULL</span>}
-                                    </td>
-                                  ))}
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    ) : result?.stdout ? (
-                      <div className="p-4 rounded-2xl bg-emerald-950/30 border border-emerald-800/60 text-emerald-300 text-xs font-mono">
-                        {result.stdout}
-                      </div>
-                    ) : !result ? (
-                      <div className="text-center py-16 text-slate-400 space-y-2">
-                        <Database className="h-12 w-12 mx-auto text-slate-500" />
-                        <p className="text-xs">Bấm <strong>Chạy Code</strong> để thực thi câu lệnh SQL trên CSDL mẫu</p>
-                      </div>
-                    ) : null}
-                  </div>
+                  <SqlQueryResultsView result={result} runButtonLabel="Chạy Code" />
                 ) : (
                   <div className="space-y-3 font-mono text-xs">
                     {result?.error && !result?.compileOutput && (
@@ -679,6 +826,16 @@ export const CodePlayground: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {/* Bottom SQL Tables Explorer */}
+          {activeLang === 'sql' && (
+            <SqlTablesExplorer
+              snapshot={sqlSnapshot}
+              isLoading={isLoadingTables}
+              onRefresh={() => refreshSqlSnapshot(sqlPreset)}
+              maxBodyHeightClass="max-h-56"
+            />
+          )}
         </div>
       </main>
 
