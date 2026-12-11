@@ -137,3 +137,4 @@ export const SqlQueryResultsView: React.FC<SqlQueryResultsViewProps> = ({
     </div>
   );
 };
+
