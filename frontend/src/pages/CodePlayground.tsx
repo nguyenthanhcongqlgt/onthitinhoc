@@ -30,6 +30,7 @@ import { ConfirmModal } from '../components/common/ConfirmModal';
 import { SqlTablesExplorer } from '../components/playground/SqlTablesExplorer';
 import { SqlExecutedHistory, SqlExecutedEntry } from '../components/playground/SqlExecutedHistory';
 import { SqlQueryResultsView } from '../components/playground/SqlQueryResultsView';
+import { SampleTheoryPanel } from '../components/playground/SampleTheoryPanel';
 import { toast } from 'sonner';
 import {
   PlaygroundLanguage,
@@ -83,6 +84,8 @@ export const CodePlayground: React.FC = () => {
   const [isLoadingTables, setIsLoadingTables] = useState<boolean>(false);
   const [lastExecutedReadSql, setLastExecutedReadSql] = useState<{ sql: string; summary: string } | null>(null);
   const [sqlMovedHint, setSqlMovedHint] = useState<string | null>(null);
+  const [activeSampleIdx, setActiveSampleIdx] = useState<number | null>(0);
+  const [showTheory, setShowTheory] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
   const [activeHtmlTab, setActiveHtmlTab] = useState<'html' | 'css'>('html');
   const [isConfirmClearOpen, setIsConfirmClearOpen] = useState(false);
@@ -121,14 +124,22 @@ export const CodePlayground: React.FC = () => {
       } else {
         setCode(queryCode);
       }
+      setActiveSampleIdx(null);
+      setShowTheory(false);
     } else {
-      loadSample(0, activeLang);
+      loadSample(0, activeLang, false);
     }
   }, []);
 
-  const loadSample = (index: number, lang: PlaygroundLanguage = activeLang) => {
+  const loadSample = (
+    index: number,
+    lang: PlaygroundLanguage = activeLang,
+    expandTheory: boolean = true
+  ) => {
     const samples = CODE_SAMPLES[lang];
     if (samples && samples[index]) {
+      setActiveSampleIdx(index);
+      setShowTheory(expandTheory);
       setCode(samples[index].code);
       if (lang === 'html-css' && samples[index].secondaryCode) {
         setCssCode(samples[index].secondaryCode!);
@@ -146,9 +157,24 @@ export const CodePlayground: React.FC = () => {
     }
   };
 
+  const handleApplyTheoryExample = (exampleCode: string, secondaryCode?: string) => {
+    setCode(exampleCode);
+    if (activeLang === 'html-css' && secondaryCode) {
+      setCssCode(secondaryCode);
+    }
+    setResult(null);
+    setLastExecutedReadSql(null);
+    setSqlMovedHint(null);
+    if (activeLang === 'sql') {
+      setSqlViewTab('editor');
+    }
+    setShowTheory(false);
+    toast.success('Đã nạp ví dụ vào trình soạn thảo — bấm Chạy Code để xem kết quả.');
+  };
+
   const handleLanguageChange = (lang: PlaygroundLanguage) => {
     setActiveLang(lang);
-    loadSample(0, lang);
+    loadSample(0, lang, false);
     setResult(null);
   };
 
@@ -492,12 +518,12 @@ export const CodePlayground: React.FC = () => {
               <div className="flex items-center gap-1.5">
                 <span className="text-[11px] font-semibold text-slate-400 hidden sm:inline">Bài mẫu:</span>
                 <select
+                  value={activeSampleIdx !== null ? String(activeSampleIdx) : ''}
                   onChange={(e) => {
                     const idx = parseInt(e.target.value, 10);
-                    if (!isNaN(idx)) loadSample(idx);
+                    if (!isNaN(idx)) loadSample(idx, activeLang, true);
                   }}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-300 focus:outline-none"
-                  defaultValue=""
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-300 focus:outline-none max-w-[260px]"
                 >
                   <option value="" disabled>
                     📋 Chọn bài mẫu...
@@ -595,6 +621,18 @@ export const CodePlayground: React.FC = () => {
               />
             </div>
           )}
+
+          {/* Theory & Examples Guide for Active Sample */}
+          <SampleTheoryPanel
+            sample={
+              activeSampleIdx !== null
+                ? CODE_SAMPLES[activeLang]?.[activeSampleIdx] || null
+                : null
+            }
+            isExpanded={showTheory}
+            onToggleExpand={() => setShowTheory((prev) => !prev)}
+            onApplyExample={handleApplyTheoryExample}
+          />
 
           {/* Workspace Body: 2 Columns */}
           <div className="flex-1 grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-800 min-h-0 overflow-hidden">
