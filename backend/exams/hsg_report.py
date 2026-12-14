@@ -19,6 +19,76 @@ def _format_branch_label(branch: str) -> str:
     return mapping.get(branch or 'COMMON', branch or 'Phần chung')
 
 
+def _parse_subitem_bool(raw) -> bool:
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        low = raw.strip().lower()
+        if low in ('true', '1', 'đ', 'd', 'yes'):
+            return True
+        if low in ('false', '0', 's', 'no'):
+            return False
+    return bool(raw)
+
+
+def evaluate_part2_subitems(question, ans) -> Dict[str, Any]:
+    """Đánh giá chi tiết từng ý (a, b, c, d) cho 1 câu Phần II của 1 bài làm."""
+    opts = sorted(list(question.options.all()), key=lambda o: (o.order_index, o.id))
+    user_sub = (ans.part2_answers or {}) if (ans and isinstance(ans.part2_answers, dict)) else {}
+    has_any = any(v is not None for v in user_sub.values())
+
+    subitem_keys = []
+    subitems = []
+    correct_items = []
+    wrong_items = []
+    unanswered_items = []
+
+    for o_idx, opt in enumerate(opts):
+        lbl = (opt.label or chr(97 + o_idx)).lower().rstrip('.)')
+        expected_bool = bool(opt.is_correct)
+        expected_txt = 'Đ' if expected_bool else 'S'
+        subitem_keys.append({'label': lbl, 'key': expected_txt})
+
+        opt_id_str = str(opt.id)
+        val = None
+        if opt_id_str in user_sub and user_sub[opt_id_str] is not None:
+            val = _parse_subitem_bool(user_sub[opt_id_str])
+        elif lbl in user_sub and user_sub[lbl] is not None:
+            val = _parse_subitem_bool(user_sub[lbl])
+        elif lbl.upper() in user_sub and user_sub[lbl.upper()] is not None:
+            val = _parse_subitem_bool(user_sub[lbl.upper()])
+
+        if val is None:
+            chosen_txt = '—'
+            is_ok = None
+            unanswered_items.append(lbl)
+        else:
+            chosen_txt = 'Đ' if val else 'S'
+            is_ok = (val == expected_bool)
+            if is_ok:
+                correct_items.append(lbl)
+            else:
+                wrong_items.append(lbl)
+
+        subitems.append({
+            'label': lbl,
+            'chosen': chosen_txt,
+            'expected': expected_txt,
+            'is_correct': is_ok,
+        })
+
+    return {
+        'has_any': has_any,
+        'subitem_keys': subitem_keys,
+        'subitems': subitems,
+        'correct_items': correct_items,
+        'wrong_items': wrong_items,
+        'unanswered_items': unanswered_items,
+        'correct_count': len(correct_items),
+        'total_subitems': len(opts),
+    }
+
+
 def _get_student_class_display(student) -> str:
     if student.class_name and student.class_name.strip():
         return student.class_name.strip()
@@ -354,12 +424,31 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
         for q_idx, q in enumerate(part2_questions, start=1):
             q_br = q.branch or 'COMMON'
             if q_br != 'COMMON' and q_br in stu_skipped:
-                cells.append({'question_id': q.id, 'skipped': True, 'score': None, 'subitems': None})
+                cells.append({
+                    'question_id': q.id,
+                    'skipped': True,
+                    'score': None,
+                    'subitems': None,
+                    'subitem_details': [],
+                    'correct_items': [],
+                    'wrong_items': [],
+                    'unanswered_items': [],
+                })
             else:
                 ans = ans_map.get(q.id)
                 sc_val = round(float(ans.score_awarded), 2) if ans else 0.0
                 sub_val = int(ans.correct_subitems_count or 0) if ans else 0
-                cells.append({'question_id': q.id, 'skipped': False, 'score': sc_val, 'subitems': sub_val})
+                eval_p2 = evaluate_part2_subitems(q, ans)
+                cells.append({
+                    'question_id': q.id,
+                    'skipped': False,
+                    'score': sc_val,
+                    'subitems': sub_val,
+                    'subitem_details': eval_p2['subitems'],
+                    'correct_items': eval_p2['correct_items'],
+                    'wrong_items': eval_p2['wrong_items'],
+                    'unanswered_items': eval_p2['unanswered_items'],
+                })
         part2_matrix_by_student.append({
             'student_id': st['student_id'],
             'student_name': st['student_name'],
@@ -490,14 +579,23 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
                     'skipped': True,
                     'subitems_correct': None,
                     'score': None,
+                    'subitem_details': [],
+                    'correct_items': [],
+                    'wrong_items': [],
+                    'unanswered_items': [],
                 })
             else:
                 ans = answers_by_session.get(st['session_id'], {}).get(q.id)
+                eval_p2 = evaluate_part2_subitems(q, ans)
                 stu_scores_row.append({
                     'student_id': st['student_id'],
                     'skipped': False,
                     'subitems_correct': int(ans.correct_subitems_count or 0) if ans else 0,
                     'score': round(float(ans.score_awarded), 2) if ans else 0.0,
+                    'subitem_details': eval_p2['subitems'],
+                    'correct_items': eval_p2['correct_items'],
+                    'wrong_items': eval_p2['wrong_items'],
+                    'unanswered_items': eval_p2['unanswered_items'],
                 })
 
         q_cat = resolved_cat_by_qid.get(q.id, q.competency_category or 'PROG_BASIC')

@@ -225,6 +225,7 @@ class LogViolationView(APIView):
             session.is_locked = True
             session.lock_reason = f"Vi phạm chuyển tab / cửa sổ quá {session.exam.max_tab_violations} lần quy định."
             session.submit_time = timezone.now()
+            session.submission_type = ExamSession.SubmissionType.AUTO_VIOLATION
             session.save()
             is_auto_locked = True
 
@@ -282,6 +283,7 @@ class SubmitExamView(APIView):
             session.is_locked = True
             session.lock_reason = "Quá thời gian làm bài quy định (Hệ thống tự động thu bài từ bản nháp)."
             session.submit_time = now
+            session.submission_type = ExamSession.SubmissionType.AUTO_TIMEOUT
             session.save()
             return Response({"detail": "Đã quá thời gian làm bài cho phép. Hệ thống đã khóa và ghi nhận bài từ bản nháp gần nhất."}, status=status.HTTP_403_FORBIDDEN)
 
@@ -303,8 +305,10 @@ class SubmitExamView(APIView):
             selected_branch=selected_branch
         )
 
+        is_auto = bool(request.data.get('is_auto_submit')) or str(request.data.get('submission_type', '')).upper() == 'AUTO_TIMEOUT'
         session.status = ExamSession.Status.SUBMITTED
         session.submit_time = timezone.now()
+        session.submission_type = ExamSession.SubmissionType.AUTO_TIMEOUT if is_auto else ExamSession.SubmissionType.MANUAL
         session.save()
 
         is_student = request.user.role == User.Role.STUDENT and not request.user.is_superuser
@@ -429,30 +433,82 @@ class LiveProctorView(APIView):
             return Response({"detail": "Chỉ có Giáo viên hoặc Admin mới có quyền giám sát phòng thi."}, status=status.HTTP_403_FORBIDDEN)
 
         exam = get_object_or_404(Exam, id=exam_id)
-        sessions = ExamSession.objects.filter(exam=exam).select_related('student').order_by('-start_time')
+        sessions = ExamSession.objects.filter(exam=exam).select_related('student').prefetch_related('answers').order_by('-start_time')
 
-        total_part1 = exam.questions.filter(part_type=Question.PartType.PART_I).count()
-        total_part2 = exam.questions.filter(part_type=Question.PartType.PART_II).count()
-        # For part2 each branch has a set of questions, count questions per branch (or half)
-        total_questions = total_part1 + (total_part2 // 2 if total_part2 > 0 else 0)
+        all_questions = list(exam.questions.values('id', 'part_type', 'branch'))
+        p1_q_ids = {q['id'] for q in all_questions if q['part_type'] == Question.PartType.PART_I}
+        p2_common_ids = {q['id'] for q in all_questions if q['part_type'] == Question.PartType.PART_II and q['branch'] == Question.Branch.COMMON}
+        p2_cs_ids = {q['id'] for q in all_questions if q['part_type'] == Question.PartType.PART_II and q['branch'] == Question.Branch.CS}
+        p2_ict_ids = {q['id'] for q in all_questions if q['part_type'] == Question.PartType.PART_II and q['branch'] == Question.Branch.ICT}
+        p2_all_ids = p2_common_ids | p2_cs_ids | p2_ict_ids
 
+        p1_count = len(p1_q_ids)
+        p2_common_count = len(p2_common_ids)
+        p2_cs_count = len(p2_cs_ids)
+        p2_ict_count = len(p2_ict_ids)
+
+        now = timezone.now()
+        base_duration = getattr(exam, 'duration_minutes', 50) or 50
         candidates = []
+
         for s in sessions:
-            draft = s.draft_answers or {}
-            p1_answered = len(draft.get('part1', {}))
-            p2_answered = len(draft.get('part2', {}))
-            answered_total = p1_answered + p2_answered
-
-            # If already submitted, count only answers where the student actually selected something
+            answered_p2_q_ids = set()
             if s.status in [ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]:
-                from django.db.models import Q
-                answered_total = s.answers.filter(
-                    Q(selected_option__isnull=False) | ~Q(selected_option_label='') | ~Q(part2_answers={})
-                ).count()
+                answered_p1_cnt = 0
+                for ans in s.answers.all():
+                    if ans.question_id in p1_q_ids and (ans.selected_option_id is not None or bool(ans.selected_option_label)):
+                        answered_p1_cnt += 1
+                    elif ans.question_id in p2_all_ids and isinstance(ans.part2_answers, dict) and len(ans.part2_answers) > 0:
+                        answered_p2_q_ids.add(ans.question_id)
+                answered_total = answered_p1_cnt + len(answered_p2_q_ids)
+            else:
+                draft = s.draft_answers or {}
+                p1_dict = draft.get('part1') if isinstance(draft.get('part1'), dict) else {}
+                p2_dict = draft.get('part2') if isinstance(draft.get('part2'), dict) else {}
+                answered_p1_cnt = 0
+                for k, v in p1_dict.items():
+                    try:
+                        qid = int(k)
+                    except (TypeError, ValueError):
+                        continue
+                    if qid in p1_q_ids and v is not None and v != '':
+                        answered_p1_cnt += 1
+                for k, v in p2_dict.items():
+                    try:
+                        qid = int(k)
+                    except (TypeError, ValueError):
+                        continue
+                    if qid in p2_all_ids and isinstance(v, dict) and len(v) > 0:
+                        answered_p2_q_ids.add(qid)
+                answered_total = answered_p1_cnt + len(answered_p2_q_ids)
 
-            progress_pct = round((answered_total / total_questions * 100), 1) if total_questions > 0 else 0
+            # Tính đúng mẫu số tổng số câu theo nhánh học sinh thực tế làm (khắc phục lỗi 35/33)
+            has_cs_ans = bool(answered_p2_q_ids & p2_cs_ids)
+            has_ict_ans = bool(answered_p2_q_ids & p2_ict_ids)
+            if s.selected_branch == ExamSession.BranchSelected.CS and not has_ict_ans:
+                student_total_questions = p1_count + p2_common_count + p2_cs_count
+            elif s.selected_branch == ExamSession.BranchSelected.ICT and not has_cs_ans:
+                student_total_questions = p1_count + p2_common_count + p2_ict_count
+            elif (has_cs_ans and has_ict_ans) or (s.selected_branch == ExamSession.BranchSelected.BOTH and p2_cs_count > 0 and p2_ict_count > 0):
+                student_total_questions = p1_count + p2_common_count + p2_cs_count + p2_ict_count
+            else:
+                student_total_questions = p1_count + p2_common_count + max(p2_cs_count, p2_ict_count)
+
+            if student_total_questions < answered_total:
+                student_total_questions = answered_total
+
+            progress_pct = round((answered_total / student_total_questions * 100), 1) if student_total_questions > 0 else 0
             if progress_pct > 100:
                 progress_pct = 100
+
+            allowed_minutes = base_duration + (s.extra_time_minutes or 0)
+            elapsed_seconds = s.get_duration_spent_seconds(now=now)
+            if s.status == ExamSession.Status.IN_PROGRESS:
+                remaining_seconds = (allowed_minutes * 60) - (elapsed_seconds or 0)
+            else:
+                remaining_seconds = 0
+
+            sub_type_code, sub_type_label = s.get_resolved_submission_type()
 
             candidates.append({
                 "session_id": s.id,
@@ -463,16 +519,21 @@ class LiveProctorView(APIView):
                 "school_id": s.student.student_id or s.student.username,
                 "status": s.status,
                 "status_display": s.get_status_display(),
+                "submission_type": sub_type_code,
+                "submission_type_display": sub_type_label,
                 "is_locked": s.is_locked,
                 "lock_reason": s.lock_reason,
                 "violation_count": s.violation_count,
                 "max_violations": exam.max_tab_violations,
                 "extra_time_minutes": s.extra_time_minutes,
+                "allowed_minutes": allowed_minutes,
                 "start_time": s.start_time,
                 "submit_time": s.submit_time,
+                "elapsed_seconds": elapsed_seconds,
+                "remaining_seconds": remaining_seconds,
                 "total_score": float(s.total_score) if s.status in [ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION] else None,
                 "answered_count": answered_total,
-                "total_questions": total_questions,
+                "total_questions": student_total_questions,
                 "progress_percentage": progress_pct,
                 "selected_branch": s.selected_branch
             })
@@ -480,7 +541,8 @@ class LiveProctorView(APIView):
         return Response({
             "exam_id": exam.id,
             "exam_title": exam.title,
-            "duration_minutes": exam.duration_minutes,
+            "duration_minutes": base_duration,
+            "server_now": now.isoformat(),
             "total_candidates": len(candidates),
             "in_progress_count": sum(1 for c in candidates if c['status'] == ExamSession.Status.IN_PROGRESS),
             "submitted_count": sum(1 for c in candidates if c['status'] == ExamSession.Status.SUBMITTED),
@@ -507,6 +569,8 @@ class SessionControlView(APIView):
             session.is_locked = False
             session.violation_count = 0
             session.lock_reason = ''
+            session.submit_time = None
+            session.submission_type = ''
             session.save()
             return Response({
                 "message": f"Đã mở khóa phòng thi thành công cho thí sinh {session.student.full_name or session.student.username}.",
@@ -535,6 +599,7 @@ class SessionControlView(APIView):
             )
             session.status = ExamSession.Status.SUBMITTED
             session.submit_time = timezone.now()
+            session.submission_type = ExamSession.SubmissionType.FORCE_TEACHER
             session.save()
 
             return Response({
@@ -568,6 +633,7 @@ class AutoSaveDraftView(APIView):
             session.is_locked = True
             session.lock_reason = "Quá thời gian làm bài quy định (Phát hiện gian lận qua AutoSave)."
             session.submit_time = now
+            session.submission_type = ExamSession.SubmissionType.AUTO_TIMEOUT
             session.save()
             return Response({"detail": "Đã quá hạn thời gian làm bài, hệ thống đã khóa bài thi."}, status=status.HTTP_403_FORBIDDEN)
 

@@ -108,9 +108,23 @@ class ExamSessionSerializer(serializers.ModelSerializer):
     exam_part1_total_points = serializers.DecimalField(source='exam.part1_total_points', max_digits=6, decimal_places=2, read_only=True)
     exam_part2_total_points = serializers.DecimalField(source='exam.part2_total_points', max_digits=6, decimal_places=2, read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
+    submission_type = serializers.SerializerMethodField()
+    submission_type_display = serializers.SerializerMethodField()
+    duration_spent_seconds = serializers.SerializerMethodField()
     show_score_after_test = serializers.BooleanField(source='exam.show_score_after_test', read_only=True)
     show_explanation_after_test = serializers.BooleanField(source='exam.show_explanation_after_test', read_only=True)
     exam_branch_mode = serializers.CharField(source='exam.branch_mode', read_only=True)
+
+    def get_submission_type(self, obj):
+        code, _ = obj.get_resolved_submission_type()
+        return code
+
+    def get_submission_type_display(self, obj):
+        _, label = obj.get_resolved_submission_type()
+        return label
+
+    def get_duration_spent_seconds(self, obj):
+        return obj.get_duration_spent_seconds()
 
     class Meta:
         model = ExamSession
@@ -119,7 +133,9 @@ class ExamSessionSerializer(serializers.ModelSerializer):
             'exam_branch_mode',
             'exam_total_points', 'exam_part1_total_points', 'exam_part2_total_points',
             'selected_branch', 'status', 'status_display',
-            'start_time', 'submit_time', 'total_score', 'part1_score', 'part2_score',
+            'submission_type', 'submission_type_display',
+            'start_time', 'submit_time', 'extra_time_minutes', 'duration_spent_seconds',
+            'total_score', 'part1_score', 'part2_score',
             'part1_correct_count', 'part2_correct_subitems_count',
             'violation_count', 'is_locked', 'lock_reason', 'competency_scores',
             'show_score_after_test', 'show_explanation_after_test'

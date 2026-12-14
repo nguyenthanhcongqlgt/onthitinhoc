@@ -8,52 +8,259 @@ import {
   Legend,
   ResponsiveContainer,
 } from 'recharts';
-import { QuestionBreakdown } from '../../../types';
+import { QuestionBreakdown, QuestionStudentDetail } from '../../../types';
+import { formatQuestionAxisLabel, formatQuestionFullTitle } from './QuestionStudentDetailPanel';
 
 interface Props {
   questions: QuestionBreakdown[];
+  selectedQuestionId?: number | null;
+  onSelectQuestion?: (question: QuestionBreakdown) => void;
 }
 
-const CustomTooltip = ({ active, payload, label }: any) => {
-  if (active && payload && payload.length) {
-    const data = payload[0]?.payload;
-    return (
-      <div className="bg-slate-800 border border-slate-700 rounded-xl p-3 shadow-xl text-xs max-w-xs">
-        <p className="font-bold text-white mb-1">Câu {label}</p>
-        <p className="text-slate-400 mb-2 truncate">{data?.content_snippet}</p>
-        <div className="space-y-1">
-          <p className="text-emerald-400">✓ Đúng: {data?.correct_count} ({data?.correct_percentage}%)</p>
-          <p className="text-red-400">✗ Sai: {data?.wrong_count} ({data?.wrong_percentage}%)</p>
-          {data?.partial_count > 0 && (
-            <p className="text-amber-400">◐ Đúng 1 phần: {data?.partial_count} ({data?.partial_percentage}%)</p>
-          )}
-          {data?.skipped_count > 0 && (
-            <p className="text-slate-400">○ Bỏ qua: {data?.skipped_count} ({data?.skipped_percentage}%)</p>
-          )}
-        </div>
+const MAX_TOOLTIP_STUDENTS = 10;
+
+const CustomTooltip = ({ active, payload }: any) => {
+  if (!active || !payload || !payload.length) return null;
+
+  const data: QuestionBreakdown | undefined = payload[0]?.payload;
+  if (!data) return null;
+
+  const details: QuestionStudentDetail[] = data.student_details || [];
+  const hasDetails = details.length > 0;
+  const isPart1 = data.part_type === 'PART_I';
+  const subKeys = data.subitem_keys || [];
+
+  // Part I groupings
+  const p1Correct = isPart1 ? details.filter((d) => d.status === 'CORRECT') : [];
+  const p1Wrong = isPart1 ? details.filter((d) => d.status === 'WRONG') : [];
+  const p1Skipped = isPart1 ? details.filter((d) => d.status === 'SKIPPED') : [];
+
+  // Part II groupings (prioritize mistakes when list is larger than MAX_TOOLTIP_STUDENTS)
+  const p2ActiveRaw = !isPart1 ? details.filter((d) => !d.is_branch_skipped) : [];
+  const p2BranchSkipped = !isPart1 ? details.filter((d) => d.is_branch_skipped) : [];
+  const p2ActiveOrdered =
+    p2ActiveRaw.length > MAX_TOOLTIP_STUDENTS
+      ? [...p2ActiveRaw].sort((a, b) => (a.correct_subitems_count ?? 0) - (b.correct_subitems_count ?? 0))
+      : p2ActiveRaw;
+  const p2Shown = p2ActiveOrdered.slice(0, MAX_TOOLTIP_STUDENTS);
+  const p2Overflow = Math.max(0, p2ActiveOrdered.length - p2Shown.length);
+
+  return (
+    <div
+      className={`pointer-events-none bg-slate-900/95 backdrop-blur-md border border-slate-700 rounded-xl p-3 shadow-2xl text-xs ${
+        hasDetails ? 'w-[350px] max-w-[85vw]' : 'max-w-xs'
+      }`}
+    >
+      {/* Header */}
+      <div className="flex items-start justify-between gap-2 mb-1">
+        <p className="font-bold text-white leading-snug">{formatQuestionFullTitle(data)}</p>
+        {isPart1 && data.correct_answer && (
+          <span className="shrink-0 px-1.5 py-0.5 rounded bg-blue-500/20 border border-blue-500/40 text-blue-300 font-mono text-[10px] font-bold">
+            ĐA: {data.correct_answer}
+          </span>
+        )}
       </div>
-    );
-  }
-  return null;
+
+      {!isPart1 && subKeys.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1 mb-1.5">
+          <span className="text-[10px] text-slate-400">ĐA:</span>
+          {subKeys.map((sk) => (
+            <span
+              key={sk.label}
+              className="px-1.5 py-0.2 rounded bg-blue-500/15 border border-blue-500/30 text-blue-300 font-mono text-[10px] font-bold"
+            >
+              {sk.label}:{sk.key}
+            </span>
+          ))}
+        </div>
+      )}
+
+      <p className="text-slate-400 text-[11px] mb-2 line-clamp-2">{data.content_snippet}</p>
+
+      {/* Summary Counts Row */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-2 border-b border-slate-800 text-[11px] font-semibold">
+        <span className="text-emerald-400">
+          ✓ Đúng: {data.correct_count} ({data.correct_percentage}%)
+        </span>
+        <span className="text-rose-400">
+          ✗ Sai: {data.wrong_count} ({data.wrong_percentage}%)
+        </span>
+        {data.partial_count > 0 && (
+          <span className="text-amber-400">
+            ◐ 1 phần: {data.partial_count} ({data.partial_percentage}%)
+          </span>
+        )}
+        {data.skipped_count > 0 && (
+          <span className="text-slate-400">
+            ○ Bỏ qua: {data.skipped_count} ({data.skipped_percentage}%)
+          </span>
+        )}
+      </div>
+
+      {/* Per-student breakdown (HSG or <= 20 submissions) */}
+      {hasDetails && (
+        <div className="pt-2 space-y-1.5">
+          {isPart1 ? (
+            <>
+              {p1Wrong.length > 0 && (
+                <div className="text-[11px] leading-relaxed">
+                  <span className="font-bold text-rose-400">✗ Làm sai ({p1Wrong.length}): </span>
+                  <span className="text-rose-200">
+                    {p1Wrong
+                      .slice(0, MAX_TOOLTIP_STUDENTS)
+                      .map((s) => `${s.student_name} (${s.chosen_label})`)
+                      .join(', ')}
+                    {p1Wrong.length > MAX_TOOLTIP_STUDENTS &&
+                      ` +${p1Wrong.length - MAX_TOOLTIP_STUDENTS} HS khác`}
+                  </span>
+                </div>
+              )}
+              {p1Correct.length > 0 && (
+                <div className="text-[11px] leading-relaxed">
+                  <span className="font-bold text-emerald-400">✓ Làm đúng ({p1Correct.length}): </span>
+                  <span className="text-emerald-200">
+                    {p1Correct
+                      .slice(0, MAX_TOOLTIP_STUDENTS)
+                      .map((s) => s.student_name)
+                      .join(', ')}
+                    {p1Correct.length > MAX_TOOLTIP_STUDENTS &&
+                      ` +${p1Correct.length - MAX_TOOLTIP_STUDENTS} HS khác`}
+                  </span>
+                </div>
+              )}
+              {p1Skipped.length > 0 && (
+                <div className="text-[11px] leading-relaxed">
+                  <span className="font-bold text-slate-400">○ Bỏ qua ({p1Skipped.length}): </span>
+                  <span className="text-slate-300">
+                    {p1Skipped
+                      .slice(0, MAX_TOOLTIP_STUDENTS)
+                      .map((s) => s.student_name)
+                      .join(', ')}
+                    {p1Skipped.length > MAX_TOOLTIP_STUDENTS &&
+                      ` +${p1Skipped.length - MAX_TOOLTIP_STUDENTS} HS khác`}
+                  </span>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="space-y-1">
+              {p2Shown.map((st) => {
+                const subs = st.subitems || [];
+                const totalSubs = st.total_subitems || subKeys.length || 4;
+                const cCount = st.correct_subitems_count ?? 0;
+                return (
+                  <div
+                    key={st.session_id}
+                    className="flex items-center justify-between gap-2 text-[11px] py-0.5"
+                  >
+                    <span className="text-slate-100 font-medium truncate flex-1" title={st.student_name}>
+                      {st.student_name}
+                    </span>
+                    <div className="flex items-center gap-1 shrink-0 font-mono text-[10px]">
+                      {subs.map((si) => (
+                        <span
+                          key={si.label}
+                          className={`px-1 py-0.5 rounded font-bold border ${
+                            si.is_correct === true
+                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
+                              : si.is_correct === false
+                              ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                              : 'bg-slate-800 text-slate-500 border-slate-700'
+                          }`}
+                        >
+                          {si.label}
+                          {si.is_correct === true ? '✓' : si.is_correct === false ? `✗${si.chosen}` : '—'}
+                        </span>
+                      ))}
+                    </div>
+                    <span
+                      className={`shrink-0 w-7 text-right font-mono font-bold text-[10px] ${
+                        cCount >= totalSubs
+                          ? 'text-emerald-400'
+                          : cCount > 0
+                          ? 'text-amber-400'
+                          : 'text-rose-400'
+                      }`}
+                    >
+                      {cCount}/{totalSubs}
+                    </span>
+                  </div>
+                );
+              })}
+              {p2Overflow > 0 && (
+                <p className="text-[10px] text-indigo-300 italic pt-0.5">
+                  +{p2Overflow} học sinh khác — bấm vào cột để xem đầy đủ
+                </p>
+              )}
+              {p2BranchSkipped.length > 0 && (
+                <p className="text-[10px] text-slate-400 italic pt-0.5">
+                  Không thi nhánh này ({p2BranchSkipped.length}):{' '}
+                  {p2BranchSkipped
+                    .slice(0, 6)
+                    .map((s) => s.student_name)
+                    .join(', ')}
+                  {p2BranchSkipped.length > 6 ? ` +${p2BranchSkipped.length - 6}` : ''}
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="pt-1.5 mt-1 border-t border-slate-800/80 text-[10px] text-indigo-300/90">
+            Bấm vào cột để ghim danh sách chi tiết &amp; xem bài làm
+          </div>
+        </div>
+      )}
+    </div>
+  );
 };
 
-export const QuestionBreakdownChart: React.FC<Props> = ({ questions }) => {
+export const QuestionBreakdownChart: React.FC<Props> = ({
+  questions,
+  selectedQuestionId,
+  onSelectQuestion,
+}) => {
   const chartData = questions.map((q) => ({
     ...q,
-    name: `${q.order_index}`,
+    name: formatQuestionAxisLabel(q),
+    isSelected: selectedQuestionId === q.question_id,
   }));
+
+  const handleChartClick = (state: any) => {
+    if (!onSelectQuestion) return;
+    const payload = state?.activePayload?.[0]?.payload as QuestionBreakdown | undefined;
+    if (payload && payload.question_id) {
+      onSelectQuestion(payload);
+    }
+  };
 
   return (
     <ResponsiveContainer width="100%" height="100%">
-      <BarChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 5 }}>
-        <XAxis dataKey="name" tick={{ fill: '#94a3b8', fontSize: 11 }} />
+      <BarChart
+        data={chartData}
+        margin={{ top: 10, right: 10, left: 0, bottom: 5 }}
+        onClick={handleChartClick}
+        style={{ cursor: onSelectQuestion ? 'pointer' : 'default' }}
+      >
+        <XAxis
+          dataKey="name"
+          tick={{ fill: '#94a3b8', fontSize: 10 }}
+          interval={0}
+          angle={chartData.length > 28 ? -35 : 0}
+          textAnchor={chartData.length > 28 ? 'end' : 'middle'}
+          height={chartData.length > 28 ? 36 : 24}
+        />
         <YAxis
           domain={[0, 100]}
           tick={{ fill: '#94a3b8', fontSize: 10 }}
           tickFormatter={(v) => `${v}%`}
           width={45}
         />
-        <Tooltip content={<CustomTooltip />} cursor={{ fill: 'rgba(255,255,255,0.05)' }} />
+        <Tooltip
+          content={<CustomTooltip />}
+          cursor={{ fill: 'rgba(99, 102, 241, 0.12)' }}
+          allowEscapeViewBox={{ x: false, y: true }}
+          wrapperStyle={{ zIndex: 60, pointerEvents: 'none' }}
+        />
         <Legend
           wrapperStyle={{ fontSize: '11px', color: '#94a3b8' }}
           formatter={(value: string) => <span style={{ color: '#cbd5e1' }}>{value}</span>}

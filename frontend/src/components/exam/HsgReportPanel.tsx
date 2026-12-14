@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { examsApi } from '../../services/api';
-import { HsgReportData } from '../../types';
+import { HsgReportData, QuestionStudentSubitem } from '../../types';
 import { toast } from 'sonner';
 import {
   Award,
@@ -30,6 +30,48 @@ export const HsgReportPanel: React.FC<Props> = ({
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
   const [subSection, setSubSection] = useState<'SUMMARY' | 'PART1' | 'PART2' | 'GAPS'>('SUMMARY');
+  const [hoveredP2Cell, setHoveredP2Cell] = useState<{
+    top: number;
+    left: number;
+    placeBelow: boolean;
+    studentName: string;
+    questionTitle: string;
+    score: number | null;
+    subitems: QuestionStudentSubitem[];
+    correctItems: string[];
+    wrongItems: string[];
+    unansweredItems: string[];
+  } | null>(null);
+
+  const openP2Hover = (
+    e: React.MouseEvent<HTMLElement>,
+    info: {
+      studentName: string;
+      questionTitle: string;
+      score: number | null;
+      subitems?: QuestionStudentSubitem[];
+      correctItems?: string[];
+      wrongItems?: string[];
+      unansweredItems?: string[];
+    }
+  ) => {
+    if (!info.subitems || info.subitems.length === 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const placeBelow = rect.top < 170;
+    const clampedLeft = Math.min(Math.max(rect.left + rect.width / 2, 150), window.innerWidth - 150);
+    setHoveredP2Cell({
+      top: placeBelow ? rect.bottom + 8 : rect.top - 8,
+      left: clampedLeft,
+      placeBelow,
+      studentName: info.studentName,
+      questionTitle: info.questionTitle,
+      score: info.score,
+      subitems: info.subitems,
+      correctItems: info.correctItems || [],
+      wrongItems: info.wrongItems || [],
+      unansweredItems: info.unansweredItems || [],
+    });
+  };
 
   useEffect(() => {
     const loadHsgReport = async () => {
@@ -302,10 +344,15 @@ export const HsgReportPanel: React.FC<Props> = ({
           {/* Bảng III */}
           {report.part2_question_headers.length > 0 && (
             <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200 mb-3 flex items-center gap-2">
-                <Layers className="h-4 w-4 text-purple-400" />
-                III. Bảng Điểm Chi tiết Từng Câu Phần II theo Học sinh
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200 flex items-center gap-2">
+                  <Layers className="h-4 w-4 text-purple-400" />
+                  III. Bảng Điểm Chi tiết Từng Câu Phần II theo Học sinh
+                </h3>
+                <span className="text-[11px] text-slate-400">
+                  Di chuột vào ô điểm để xem học sinh đúng / sai ý nào (a, b, c, d)
+                </span>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
@@ -324,25 +371,51 @@ export const HsgReportPanel: React.FC<Props> = ({
                     {report.part2_matrix_by_student.map((row) => (
                       <tr key={row.student_id} className="hover:bg-slate-800/30">
                         <td className="py-2.5 font-semibold text-white">{row.student_name}</td>
-                        {row.cells.map((cell) => (
-                          <td key={cell.question_id} className="py-2.5 text-center">
-                            {cell.skipped ? (
-                              <span className="text-[11px] italic text-slate-500">Không thi</span>
-                            ) : (
-                              <span
-                                className={`font-mono font-bold ${
-                                  (cell.score || 0) >= 1.6
-                                    ? 'text-emerald-400'
-                                    : (cell.score || 0) <= 0.3
-                                    ? 'text-rose-400'
-                                    : 'text-slate-200'
-                                }`}
-                              >
-                                {(cell.score ?? 0).toFixed(2)}
-                              </span>
-                            )}
-                          </td>
-                        ))}
+                        {row.cells.map((cell, cIdx) => {
+                          const qHeader = report.part2_question_headers[cIdx];
+                          const hasSubDetails = !cell.skipped && cell.subitem_details && cell.subitem_details.length > 0;
+                          return (
+                            <td
+                              key={cell.question_id}
+                              className={`py-2.5 text-center ${hasSubDetails ? 'cursor-help' : ''}`}
+                              onMouseEnter={
+                                hasSubDetails
+                                  ? (e) =>
+                                      openP2Hover(e, {
+                                        studentName: row.student_name,
+                                        questionTitle: qHeader
+                                          ? `${qHeader.label} (${qHeader.branch_label})`
+                                          : `Câu Phần II`,
+                                        score: cell.score,
+                                        subitems: cell.subitem_details,
+                                        correctItems: cell.correct_items,
+                                        wrongItems: cell.wrong_items,
+                                        unansweredItems: cell.unanswered_items,
+                                      })
+                                  : undefined
+                              }
+                              onMouseLeave={() => setHoveredP2Cell(null)}
+                            >
+                              {cell.skipped ? (
+                                <span className="text-[11px] italic text-slate-500">Không thi</span>
+                              ) : (
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded font-mono font-bold transition-colors ${
+                                    hasSubDetails ? 'hover:bg-indigo-500/20 underline decoration-dotted underline-offset-4' : ''
+                                  } ${
+                                    (cell.score || 0) >= 1.6
+                                      ? 'text-emerald-400'
+                                      : (cell.score || 0) <= 0.3
+                                      ? 'text-rose-400'
+                                      : 'text-slate-200'
+                                  }`}
+                                >
+                                  {(cell.score ?? 0).toFixed(2)}
+                                </span>
+                              )}
+                            </td>
+                          );
+                        })}
                         <td className="py-2.5 text-center font-black text-purple-300">
                           {row.total_part2_score.toFixed(2)}
                         </td>
@@ -423,9 +496,14 @@ export const HsgReportPanel: React.FC<Props> = ({
         <div className="space-y-5">
           {/* V.A */}
           <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200 mb-3">
-              V.A. Bảng Chấm Số ý Đúng và Điểm từng Câu Phần II theo Học sinh
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                V.A. Bảng Chấm Số ý Đúng và Điểm từng Câu Phần II theo Học sinh
+              </h3>
+              <span className="text-[11px] text-slate-400">
+                Di chuột vào từng ô kết quả để xem chi tiết ý đúng / sai
+              </span>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
@@ -452,17 +530,39 @@ export const HsgReportPanel: React.FC<Props> = ({
                       <td className="py-2.5 text-center font-mono">{q.key_b}</td>
                       <td className="py-2.5 text-center font-mono">{q.key_c}</td>
                       <td className="py-2.5 text-center font-mono">{q.key_d}</td>
-                      {q.student_results.map((sr) => (
-                        <td key={sr.student_id} className="py-2.5 text-center">
-                          {sr.skipped ? (
-                            <span className="text-[11px] italic text-slate-500">Không thi</span>
-                          ) : (
-                            <span>
-                              <strong>{sr.subitems_correct}</strong> ý ({(sr.score ?? 0).toFixed(2)}đ)
-                            </span>
-                          )}
-                        </td>
-                      ))}
+                      {q.student_results.map((sr, sIdx) => {
+                        const stObj = students[sIdx];
+                        const hasSubDetails = !sr.skipped && sr.subitem_details && sr.subitem_details.length > 0;
+                        return (
+                          <td
+                            key={sr.student_id}
+                            className={`py-2.5 text-center ${hasSubDetails ? 'cursor-help' : ''}`}
+                            onMouseEnter={
+                              hasSubDetails
+                                ? (e) =>
+                                    openP2Hover(e, {
+                                      studentName: stObj?.student_name || `HS #${sr.student_id}`,
+                                      questionTitle: `${q.label} (${q.branch_label})`,
+                                      score: sr.score,
+                                      subitems: sr.subitem_details,
+                                      correctItems: sr.correct_items,
+                                      wrongItems: sr.wrong_items,
+                                      unansweredItems: sr.unanswered_items,
+                                    })
+                                : undefined
+                            }
+                            onMouseLeave={() => setHoveredP2Cell(null)}
+                          >
+                            {sr.skipped ? (
+                              <span className="text-[11px] italic text-slate-500">Không thi</span>
+                            ) : (
+                              <span className={hasSubDetails ? 'inline-block px-1.5 py-0.5 rounded hover:bg-indigo-500/20 underline decoration-dotted underline-offset-4' : ''}>
+                                <strong>{sr.subitems_correct}</strong> ý ({(sr.score ?? 0).toFixed(2)}đ)
+                              </span>
+                            )}
+                          </td>
+                        );
+                      })}
                     </tr>
                   ))}
                 </tbody>
@@ -591,6 +691,76 @@ export const HsgReportPanel: React.FC<Props> = ({
                 )}
               </div>
             ))}
+          </div>
+        </div>
+      )}
+      {/* Floating Hover Tooltip for Part II Score Cells (Bảng III & V.A) */}
+      {hoveredP2Cell && (
+        <div
+          className="fixed z-[90] pointer-events-none w-72 rounded-xl border border-indigo-500/40 bg-slate-900/95 backdrop-blur-md p-3 shadow-2xl text-xs"
+          style={{
+            top: hoveredP2Cell.top,
+            left: hoveredP2Cell.left,
+            transform: hoveredP2Cell.placeBelow
+              ? 'translate(-50%, 0)'
+              : 'translate(-50%, -100%)',
+          }}
+        >
+          <div className="flex items-center justify-between gap-2 pb-1.5 mb-2 border-b border-slate-800">
+            <div className="min-w-0">
+              <div className="font-bold text-white truncate">{hoveredP2Cell.studentName}</div>
+              <div className="text-[10px] text-indigo-300">{hoveredP2Cell.questionTitle}</div>
+            </div>
+            {hoveredP2Cell.score !== null && (
+              <span className="shrink-0 px-2 py-0.5 rounded bg-purple-500/20 border border-purple-500/30 font-mono font-bold text-purple-200 text-[11px]">
+                {hoveredP2Cell.score.toFixed(2)}đ
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 mb-2">
+            {hoveredP2Cell.subitems.map((si) => (
+              <div
+                key={si.label}
+                className={`flex items-center justify-between px-2 py-1 rounded-lg border font-mono text-[11px] ${
+                  si.is_correct === true
+                    ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                    : si.is_correct === false
+                    ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                    : 'bg-slate-800/80 border-slate-700 text-slate-400'
+                }`}
+              >
+                <span className="font-bold">
+                  Ý {si.label}){' '}
+                  {si.is_correct === true ? '✓' : si.is_correct === false ? '✗' : '—'}
+                </span>
+                <span className="text-[10px]">
+                  {si.is_correct === false
+                    ? `${si.chosen} (ĐA:${si.expected})`
+                    : si.is_correct === true
+                    ? si.chosen
+                    : `ĐA:${si.expected}`}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <div className="space-y-0.5 text-[11px]">
+            {hoveredP2Cell.correctItems.length > 0 && (
+              <div className="text-emerald-400">
+                ✓ Đúng ý: <strong className="font-mono">{hoveredP2Cell.correctItems.join(', ')}</strong>
+              </div>
+            )}
+            {hoveredP2Cell.wrongItems.length > 0 && (
+              <div className="text-rose-400">
+                ✗ Sai ý: <strong className="font-mono">{hoveredP2Cell.wrongItems.join(', ')}</strong>
+              </div>
+            )}
+            {hoveredP2Cell.unansweredItems.length > 0 && (
+              <div className="text-slate-400">
+                ○ Bỏ trống: <strong className="font-mono">{hoveredP2Cell.unansweredItems.join(', ')}</strong>
+              </div>
+            )}
           </div>
         </div>
       )}

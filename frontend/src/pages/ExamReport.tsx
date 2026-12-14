@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { examsApi, assessmentApi } from '../services/api';
-import { ExamAnalyticsData, PerStudentScore } from '../types';
+import { ExamAnalyticsData, PerStudentScore, QuestionBreakdown } from '../types';
 import { SubmissionDonutChart } from '../components/exam/charts/SubmissionDonutChart';
 import { StudentScoreBarChart } from '../components/exam/charts/StudentScoreBarChart';
 import { QuestionBreakdownChart } from '../components/exam/charts/QuestionBreakdownChart';
+import { QuestionStudentDetailPanel } from '../components/exam/charts/QuestionStudentDetailPanel';
 import { StudentExamTrackingModal } from '../components/exam/StudentExamTrackingModal';
 import { HsgReportPanel } from '../components/exam/HsgReportPanel';
+import { formatDurationCompact, formatTimeShort, getSubmissionBadgeMeta } from '../utils/examTimeUtils';
 import { toast } from 'sonner';
 import {
   ArrowLeft,
@@ -48,6 +50,8 @@ export const ExamReport: React.FC = () => {
   const [showClassComparison, setShowClassComparison] = useState(false);
   const [trackingStudent, setTrackingStudent] = useState<{ id: number; name: string } | null>(null);
   const [reportMode, setReportMode] = useState<'OVERVIEW' | 'HSG'>('OVERVIEW');
+  const [pinnedQuestionId, setPinnedQuestionId] = useState<number | null>(null);
+  const [expandedAnalysisQid, setExpandedAnalysisQid] = useState<number | null>(null);
 
   const fetchAnalytics = useCallback(async (classFilter?: string) => {
     if (!examId) return;
@@ -65,6 +69,8 @@ export const ExamReport: React.FC = () => {
   }, [examId]);
 
   useEffect(() => {
+    setPinnedQuestionId(null);
+    setExpandedAnalysisQid(null);
     fetchAnalytics(selectedClass);
   }, [fetchAnalytics, selectedClass]);
 
@@ -376,15 +382,49 @@ export const ExamReport: React.FC = () => {
         </div>
 
         {/* Row 3: Question Breakdown Stacked Bar */}
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 mb-4 flex items-center gap-2">
-            <Target className="h-4 w-4 text-emerald-400" />
-            Tỉ Lệ Đúng / Sai Từng Câu Hỏi
-          </h3>
-          <div className="h-72">
-            <QuestionBreakdownChart questions={data.per_question_breakdown || []} />
-          </div>
-        </div>
+        {(() => {
+          const breakdownList: QuestionBreakdown[] = data.per_question_breakdown || [];
+          const pinnedQuestion = pinnedQuestionId
+            ? breakdownList.find((q) => q.question_id === pinnedQuestionId) || null
+            : null;
+          const hasStudentDetails = Boolean(data.include_student_question_details);
+
+          return (
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
+                  <Target className="h-4 w-4 text-emerald-400" />
+                  Tỉ Lệ Đúng / Sai Từng Câu Hỏi
+                </h3>
+                {hasStudentDetails && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-[11px] text-indigo-300 font-medium">
+                    Chi tiết từng HS ({data.exam_type === 'HSG' ? 'Đề HSG' : '≤ 20 bài nộp'}) • Di chuột hoặc bấm cột để xem
+                  </span>
+                )}
+              </div>
+              <div className="h-72">
+                <QuestionBreakdownChart
+                  questions={breakdownList}
+                  selectedQuestionId={pinnedQuestionId}
+                  onSelectQuestion={
+                    hasStudentDetails
+                      ? (q) =>
+                          setPinnedQuestionId((prev) =>
+                            prev === q.question_id ? null : q.question_id
+                          )
+                      : undefined
+                  }
+                />
+              </div>
+              {pinnedQuestion && hasStudentDetails && (
+                <QuestionStudentDetailPanel
+                  question={pinnedQuestion}
+                  onClose={() => setPinnedQuestionId(null)}
+                />
+              )}
+            </div>
+          );
+        })()}
 
         {/* Row 4: Student List Table */}
         <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
@@ -483,7 +523,8 @@ export const ExamReport: React.FC = () => {
                   <th className="pb-2.5 font-bold">Lớp</th>
                   <th className="pb-2.5 font-bold text-center">Lần làm</th>
                   <th className="pb-2.5 font-bold text-center">Điểm số</th>
-                  <th className="pb-2.5 font-bold text-center">Trạng thái</th>
+                  <th className="pb-2.5 font-bold text-center">Trạng thái & Nộp bài</th>
+                  <th className="pb-2.5 font-bold text-center">Thời gian làm</th>
                   <th className="pb-2.5 font-bold text-center">Vi phạm</th>
                   <th className="pb-2.5 font-bold text-center">Xếp loại</th>
                   <th className="pb-2.5 font-bold text-right">Xem</th>
@@ -548,25 +589,53 @@ export const ExamReport: React.FC = () => {
                       )}
                     </td>
                     <td className="py-2.5 text-center">
-                      <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                          student.status === 'SUBMITTED'
-                            ? 'bg-emerald-500/20 text-emerald-400'
+                      <div className="flex flex-col items-center gap-1">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            student.status === 'SUBMITTED'
+                              ? 'bg-emerald-500/20 text-emerald-400'
+                              : student.status === 'LOCKED_VIOLATION'
+                              ? 'bg-red-500/20 text-red-400'
+                              : student.status === 'IN_PROGRESS'
+                              ? 'bg-blue-500/20 text-blue-400'
+                              : 'bg-slate-700/50 text-slate-400'
+                          }`}
+                        >
+                          {student.status === 'SUBMITTED'
+                            ? 'Đã nộp'
                             : student.status === 'LOCKED_VIOLATION'
-                            ? 'bg-red-500/20 text-red-400'
+                            ? 'Bị khóa'
                             : student.status === 'IN_PROGRESS'
-                            ? 'bg-blue-500/20 text-blue-400'
-                            : 'bg-slate-700/50 text-slate-400'
-                        }`}
-                      >
-                        {student.status === 'SUBMITTED'
-                          ? 'Đã nộp'
-                          : student.status === 'LOCKED_VIOLATION'
-                          ? 'Bị khóa'
-                          : student.status === 'IN_PROGRESS'
-                          ? 'Đang làm'
-                          : 'Chưa làm'}
-                      </span>
+                            ? 'Đang làm'
+                            : 'Chưa làm'}
+                        </span>
+                        {(student.status === 'SUBMITTED' || student.status === 'LOCKED_VIOLATION') && (() => {
+                          const subMeta = getSubmissionBadgeMeta(student.submission_type, student.submission_type_display);
+                          if (!subMeta || (student.status === 'SUBMITTED' && subMeta.label === 'Đã nộp bài')) return null;
+                          return (
+                            <span className={`px-1.5 py-0.5 rounded border text-[9px] font-semibold whitespace-nowrap ${subMeta.className}`}>
+                              {subMeta.label}
+                            </span>
+                          );
+                        })()}
+                      </div>
+                    </td>
+                    <td className="py-2.5 text-center whitespace-nowrap">
+                      {student.duration_spent_display || (student.duration_spent_seconds !== null && student.duration_spent_seconds !== undefined) ? (
+                        <div className="flex flex-col items-center">
+                          <span className="font-mono text-[11px] font-semibold text-slate-200">
+                            {student.duration_spent_display || formatDurationCompact(student.duration_spent_seconds)}
+                          </span>
+                          {(student.start_time || student.submit_time) && (
+                            <span className="text-[9px] text-slate-500 font-mono">
+                              {student.start_time ? formatTimeShort(student.start_time) : ''}
+                              {student.submit_time ? ` → ${formatTimeShort(student.submit_time)}` : ''}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-slate-600">—</span>
+                      )}
                     </td>
                     <td className="py-2.5 text-center">
                       {student.violation_count > 0 ? (
@@ -717,56 +786,151 @@ export const ExamReport: React.FC = () => {
         )}
 
         {/* Row 7: Item Analysis Table */}
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 mb-3 flex items-center gap-2">
-            <Target className="h-4 w-4 text-emerald-400" />
-            Phân Tích Chất Lượng Câu Hỏi (Item Analysis)
-          </h3>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-800 text-slate-400 uppercase text-[10px]">
-                  <th className="pb-2.5 font-bold">Câu</th>
-                  <th className="pb-2.5 font-bold">Phần / Nhánh</th>
-                  <th className="pb-2.5 font-bold">Nội dung tóm tắt</th>
-                  <th className="pb-2.5 font-bold text-center">Tỷ lệ đúng</th>
-                  <th className="pb-2.5 font-bold text-center">Đánh giá</th>
-                  <th className="pb-2.5 font-bold text-center">Độ phân hóa</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60 text-slate-300">
-                {data.questions_analysis.map((q) => (
-                  <tr key={q.question_id} className="hover:bg-slate-800/30">
-                    <td className="py-2.5 font-bold font-mono text-white">#{q.order_index}</td>
-                    <td className="py-2.5">
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
-                        {q.part_type} {q.branch !== 'COMMON' ? `(${q.branch})` : ''}
-                      </span>
-                    </td>
-                    <td className="py-2.5 text-slate-400 max-w-xs truncate">{q.content_snippet}</td>
-                    <td className="py-2.5 text-center font-bold text-white">{q.facility_index}%</td>
-                    <td className="py-2.5 text-center">
-                      <span
-                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
-                          q.facility_index >= 70
-                            ? 'bg-emerald-500/20 text-emerald-400'
-                            : q.facility_index >= 40
-                            ? 'bg-blue-500/20 text-blue-400'
-                            : 'bg-red-500/20 text-red-400'
-                        }`}
-                      >
-                        {q.difficulty_label}
-                      </span>
-                    </td>
-                    <td className="py-2.5 text-center font-mono font-semibold text-indigo-300">
-                      +{q.discrimination_index}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        {(() => {
+          const breakdownMap = new Map<number, QuestionBreakdown>(
+            (data.per_question_breakdown || []).map((qb) => [qb.question_id, qb])
+          );
+          const canExpandDetails = Boolean(data.include_student_question_details);
+
+          return (
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
+                  <Target className="h-4 w-4 text-emerald-400" />
+                  Phân Tích Chất Lượng Câu Hỏi (Item Analysis)
+                </h3>
+                {canExpandDetails && (
+                  <span className="text-[11px] text-slate-400">
+                    Bấm vào từng dòng câu hỏi để xem chi tiết ai đúng / ai sai
+                  </span>
+                )}
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-800 text-slate-400 uppercase text-[10px]">
+                      <th className="pb-2.5 font-bold">Câu</th>
+                      <th className="pb-2.5 font-bold">Phần / Nhánh</th>
+                      <th className="pb-2.5 font-bold">Nội dung tóm tắt</th>
+                      <th className="pb-2.5 font-bold text-center">Tỷ lệ đúng</th>
+                      <th className="pb-2.5 font-bold text-center">Đánh giá</th>
+                      <th className="pb-2.5 font-bold text-center">Độ phân hóa</th>
+                      {canExpandDetails && (
+                        <th className="pb-2.5 font-bold text-right">Chi tiết HS</th>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60 text-slate-300">
+                    {data.questions_analysis.map((q) => {
+                      const qb = breakdownMap.get(q.question_id);
+                      const isExpanded = expandedAnalysisQid === q.question_id;
+                      const details = qb?.student_details || [];
+                      const wrongP1 =
+                        qb?.part_type === 'PART_I'
+                          ? details.filter((d) => d.status === 'WRONG')
+                          : [];
+                      const p2Active =
+                        qb?.part_type === 'PART_II'
+                          ? details.filter((d) => !d.is_branch_skipped)
+                          : [];
+                      const p2WithMistake = p2Active.filter((d) => d.status !== 'CORRECT');
+
+                      return (
+                        <React.Fragment key={q.question_id}>
+                          <tr
+                            onClick={
+                              canExpandDetails && qb
+                                ? () =>
+                                    setExpandedAnalysisQid((prev) =>
+                                      prev === q.question_id ? null : q.question_id
+                                    )
+                                : undefined
+                            }
+                            className={`hover:bg-slate-800/40 transition-colors ${
+                              canExpandDetails && qb ? 'cursor-pointer' : ''
+                            } ${isExpanded ? 'bg-indigo-950/30' : ''}`}
+                          >
+                            <td className="py-2.5 font-bold font-mono text-white">#{q.order_index}</td>
+                            <td className="py-2.5">
+                              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                                {q.part_type} {q.branch !== 'COMMON' ? `(${q.branch})` : ''}
+                              </span>
+                            </td>
+                            <td className="py-2.5 text-slate-400 max-w-xs truncate">{q.content_snippet}</td>
+                            <td className="py-2.5 text-center font-bold text-white">{q.facility_index}%</td>
+                            <td className="py-2.5 text-center">
+                              <span
+                                className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                  q.facility_index >= 70
+                                    ? 'bg-emerald-500/20 text-emerald-400'
+                                    : q.facility_index >= 40
+                                    ? 'bg-blue-500/20 text-blue-400'
+                                    : 'bg-red-500/20 text-red-400'
+                                }`}
+                              >
+                                {q.difficulty_label}
+                              </span>
+                            </td>
+                            <td className="py-2.5 text-center font-mono font-semibold text-indigo-300">
+                              +{q.discrimination_index}
+                            </td>
+                            {canExpandDetails && (
+                              <td className="py-2.5 text-right whitespace-nowrap">
+                                {qb ? (
+                                  <span className="inline-flex items-center gap-1.5 text-[11px]">
+                                    {qb.part_type === 'PART_I' ? (
+                                      wrongP1.length > 0 ? (
+                                        <span
+                                          className="text-rose-300 max-w-[200px] truncate"
+                                          title={`Làm sai: ${wrongP1.map((s) => `${s.student_name} (${s.chosen_label})`).join(', ')}`}
+                                        >
+                                          Sai: {wrongP1.slice(0, 2).map((s) => `${s.student_name} (${s.chosen_label})`).join(', ')}
+                                          {wrongP1.length > 2 ? ` +${wrongP1.length - 2}` : ''}
+                                        </span>
+                                      ) : (
+                                        <span className="text-emerald-400 font-semibold">100% đúng ✓</span>
+                                      )
+                                    ) : p2Active.length === 0 ? (
+                                      <span className="italic text-slate-500">Chưa có HS làm nhánh</span>
+                                    ) : (
+                                      <span className={p2WithMistake.length > 0 ? 'text-amber-300' : 'text-emerald-400'}>
+                                        {p2WithMistake.length > 0
+                                          ? `${p2WithMistake.length}/${p2Active.length} HS sai ý`
+                                          : '100% đúng 4/4 ý'}
+                                      </span>
+                                    )}
+                                    {isExpanded ? (
+                                      <ChevronUp className="h-3.5 w-3.5 text-indigo-400" />
+                                    ) : (
+                                      <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
+                                    )}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-600">—</span>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                          {canExpandDetails && qb && isExpanded && (
+                            <tr className="bg-slate-950/60">
+                              <td colSpan={7} className="p-3">
+                                <QuestionStudentDetailPanel
+                                  question={qb}
+                                  compact
+                                  onClose={() => setExpandedAnalysisQid(null)}
+                                />
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          );
+        })()}
           </>
         )}
       </div>

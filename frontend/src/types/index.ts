@@ -325,6 +325,8 @@ export interface SessionSectionSummary {
   };
 }
 
+export type SubmissionType = '' | 'MANUAL' | 'AUTO_TIMEOUT' | 'FORCE_TEACHER' | 'AUTO_VIOLATION';
+
 export interface ExamSessionDetail {
   id: number;
   student: number;
@@ -339,8 +341,12 @@ export interface ExamSessionDetail {
   selected_branch: 'NONE' | 'CS' | 'ICT' | 'BOTH';
   status: 'IN_PROGRESS' | 'SUBMITTED' | 'LOCKED_VIOLATION' | 'CANCELLED';
   status_display: string;
+  submission_type?: SubmissionType;
+  submission_type_display?: string;
   start_time: string;
   submit_time?: string;
+  extra_time_minutes?: number;
+  duration_spent_seconds?: number;
   total_score: number;
   part1_score: number;
   part2_score: number;
@@ -408,13 +414,18 @@ export interface ProctorCandidate {
   school_id: string;
   status: 'IN_PROGRESS' | 'SUBMITTED' | 'LOCKED_VIOLATION' | 'CANCELLED';
   status_display: string;
+  submission_type?: SubmissionType;
+  submission_type_display?: string;
   is_locked: boolean;
   lock_reason: string;
   violation_count: number;
   max_violations: number;
   extra_time_minutes: number;
+  allowed_minutes?: number;
   start_time: string;
-  submit_time?: string;
+  submit_time?: string | null;
+  elapsed_seconds?: number | null;
+  remaining_seconds?: number;
   total_score?: number | null;
   answered_count: number;
   total_questions: number;
@@ -426,6 +437,7 @@ export interface LiveProctorData {
   exam_id: number;
   exam_title: string;
   duration_minutes: number;
+  server_now?: string;
   total_candidates: number;
   in_progress_count: number;
   submitted_count: number;
@@ -448,6 +460,8 @@ export interface QuestionAnalyticsItem {
 export interface ExamAnalyticsData {
   exam_id: number;
   exam_title: string;
+  exam_type?: 'HSG' | 'TN_THPT' | string;
+  include_student_question_details?: boolean;
   total_submissions: number;
   average_score: number;
   highest_score: number;
@@ -486,10 +500,39 @@ export interface PerStudentScore {
   percentage: number | null;
   attempts_count: number;
   status: string;
+  start_time?: string | null;
   submit_time: string | null;
+  duration_spent_seconds?: number | null;
+  duration_spent_display?: string | null;
+  submission_type?: SubmissionType;
+  submission_type_display?: string;
   violation_count: number;
   grade_classification: string | null;
   grade_classification_display: string;
+}
+
+export interface QuestionStudentSubitem {
+  label: string;
+  chosen: string;
+  expected: string;
+  is_correct: boolean | null;
+}
+
+export interface QuestionStudentDetail {
+  session_id: number;
+  student_id: number;
+  student_name: string;
+  student_class: string;
+  status: 'CORRECT' | 'WRONG' | 'PARTIAL' | 'SKIPPED';
+  chosen_label?: string;
+  is_branch_skipped?: boolean;
+  correct_subitems_count?: number;
+  total_subitems?: number;
+  score_awarded?: number;
+  correct_items?: string[];
+  wrong_items?: string[];
+  unanswered_items?: string[];
+  subitems?: QuestionStudentSubitem[];
 }
 
 export interface QuestionBreakdown {
@@ -498,6 +541,7 @@ export interface QuestionBreakdown {
   part_type: string;
   branch: string;
   content_snippet: string;
+  full_content?: string;
   total_attempts: number;
   correct_count: number;
   wrong_count: number;
@@ -507,6 +551,9 @@ export interface QuestionBreakdown {
   wrong_percentage: number;
   partial_percentage: number;
   skipped_percentage: number;
+  correct_answer?: string | null;
+  subitem_keys?: Array<{ label: string; key: string }>;
+  student_details?: QuestionStudentDetail[];
 }
 
 export interface ClassComparisonItem {
@@ -690,6 +737,10 @@ export interface HsgPart2MatrixRow {
     skipped: boolean;
     score: number | null;
     subitems: number | null;
+    subitem_details?: QuestionStudentSubitem[];
+    correct_items?: string[];
+    wrong_items?: string[];
+    unanswered_items?: string[];
   }>;
   total_part2_score: number;
 }
@@ -732,6 +783,10 @@ export interface HsgPart2ScoreRow {
     skipped: boolean;
     subitems_correct: number | null;
     score: number | null;
+    subitem_details?: QuestionStudentSubitem[];
+    correct_items?: string[];
+    wrong_items?: string[];
+    unanswered_items?: string[];
   }>;
 }
 

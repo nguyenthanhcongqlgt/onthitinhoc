@@ -4,8 +4,16 @@ import { assessmentApi } from '../../services/api';
 import { LiveProctorData, ProctorCandidate } from '../../types';
 import { ConfirmModal } from '../common/ConfirmModal';
 import {
+  formatCountdownMMSS,
+  formatDurationCompact,
+  formatTimeShort,
+  getSubmissionBadgeMeta,
+} from '../../utils/examTimeUtils';
+import {
   Shield,
   Clock,
+  Timer,
+  Hourglass,
   User,
   AlertTriangle,
   Lock,
@@ -18,6 +26,7 @@ import {
   AlertCircle,
   Search,
   Filter,
+  ArrowUpDown,
 } from 'lucide-react';
 
 interface Props {
@@ -31,6 +40,9 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
   const [error, setError] = useState<string>('');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'IN_PROGRESS' | 'SUBMITTED' | 'LOCKED_VIOLATION'>('ALL');
+  const [sortBy, setSortBy] = useState<'newest' | 'remaining_asc' | 'progress_desc' | 'score_desc'>('newest');
+  const [fetchedAtMs, setFetchedAtMs] = useState<number>(() => Date.now());
+  const [tickDeltaSec, setTickDeltaSec] = useState<number>(0);
   const [actionLoadingId, setActionLoadingId] = useState<number | null>(null);
   const [confirmState, setConfirmState] = useState<{
     isOpen: boolean;
@@ -46,6 +58,8 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
     try {
       const res = await assessmentApi.getLiveProctor(examId);
       setData(res);
+      setFetchedAtMs(Date.now());
+      setTickDeltaSec(0);
       setError('');
     } catch (err: any) {
       console.error(err);
@@ -60,6 +74,14 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
     const interval = setInterval(fetchLiveProctor, 8000);
     return () => clearInterval(interval);
   }, [examId]);
+
+  // Đồng hồ tick 1 giây để cập nhật trực tiếp thời gian đã làm / còn lại giữa các lần polling
+  useEffect(() => {
+    const ticker = setInterval(() => {
+      setTickDeltaSec(Math.max(0, Math.floor((Date.now() - fetchedAtMs) / 1000)));
+    }, 1000);
+    return () => clearInterval(ticker);
+  }, [fetchedAtMs]);
 
   const handleUnlock = (candidate: ProctorCandidate) => {
     setConfirmState({
@@ -133,20 +155,52 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
     });
   };
 
-  const filteredCandidates = (data?.candidates || []).filter((c) => {
-    const matchesSearch =
-      c.full_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.username.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.school_id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.class_name.toLowerCase().includes(searchTerm.toLowerCase());
+  const getCandidateTimings = (c: ProctorCandidate) => {
+    const allowedMinutes = c.allowed_minutes ?? ((data?.duration_minutes || 50) + (c.extra_time_minutes || 0));
+    const isInProgress = c.status === 'IN_PROGRESS' && !c.is_locked;
+    const baseElapsed =
+      c.elapsed_seconds !== undefined
+        ? c.elapsed_seconds
+        : c.start_time && (isInProgress || c.submit_time)
+        ? Math.max(0, Math.floor(((c.submit_time ? Date.parse(c.submit_time) : Date.now()) - Date.parse(c.start_time)) / 1000))
+        : null;
+    const elapsedSec = isInProgress ? (baseElapsed ?? 0) + tickDeltaSec : baseElapsed;
+    const baseRem = c.remaining_seconds !== undefined ? c.remaining_seconds : allowedMinutes * 60 - (baseElapsed ?? 0);
+    const remainingSec = isInProgress ? baseRem - tickDeltaSec : 0;
+    return { allowedMinutes, elapsedSec, remainingSec, isInProgress };
+  };
 
-    const matchesStatus = statusFilter === 'ALL' || c.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  });
+  const filteredCandidates = (data?.candidates || [])
+    .filter((c) => {
+      const matchesSearch =
+        c.full_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        c.username.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        c.school_id.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        c.class_name.toLowerCase().includes(searchTerm.toLowerCase());
+
+      const matchesStatus = statusFilter === 'ALL' || c.status === statusFilter;
+      return matchesSearch && matchesStatus;
+    })
+    .sort((a, b) => {
+      if (sortBy === 'remaining_asc') {
+        const aIn = a.status === 'IN_PROGRESS' && !a.is_locked;
+        const bIn = b.status === 'IN_PROGRESS' && !b.is_locked;
+        if (aIn && !bIn) return -1;
+        if (!aIn && bIn) return 1;
+        return getCandidateTimings(a).remainingSec - getCandidateTimings(b).remainingSec;
+      }
+      if (sortBy === 'progress_desc') {
+        return b.progress_percentage - a.progress_percentage;
+      }
+      if (sortBy === 'score_desc') {
+        return (b.total_score ?? -1) - (a.total_score ?? -1);
+      }
+      return Date.parse(b.start_time || '') - Date.parse(a.start_time || '');
+    });
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4 overflow-y-auto">
-      <div className="relative w-full max-w-5xl rounded-3xl border border-slate-700 bg-slate-900 shadow-2xl p-6 flex flex-col max-h-[90vh]">
+      <div className="relative w-full max-w-6xl rounded-3xl border border-slate-700 bg-slate-900 shadow-2xl p-6 flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-800">
           <div className="flex items-center gap-3">
@@ -160,6 +214,11 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
               </div>
               <p className="text-xs text-slate-400">
                 Đề thi: <span className="font-semibold text-blue-400">{data?.exam_title || 'Đang tải...'}</span>
+                {data?.duration_minutes ? (
+                  <span className="ml-2 text-slate-400">
+                    • Thời lượng quy định: <strong className="text-slate-200">{data.duration_minutes} phút</strong>
+                  </span>
+                ) : null}
               </p>
             </div>
           </div>
@@ -206,7 +265,7 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             <Filter className="h-3.5 w-3.5 text-slate-400" />
             <select
               value={statusFilter}
@@ -218,6 +277,21 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
               <option value="SUBMITTED">Đã nộp bài</option>
               <option value="LOCKED_VIOLATION">Bị khóa do vi phạm</option>
             </select>
+
+            <div className="flex items-center gap-1">
+              <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />
+              <select
+                value={sortBy}
+                onChange={(e: any) => setSortBy(e.target.value)}
+                className="rounded-xl border border-slate-700 bg-slate-950/80 px-2.5 py-2 text-xs text-slate-300 focus:outline-none focus:border-blue-500"
+                title="Sắp xếp danh sách thí sinh"
+              >
+                <option value="newest">Mới vào thi</option>
+                <option value="remaining_asc">Sắp hết giờ trước</option>
+                <option value="progress_desc">Tiến độ cao nhất</option>
+                <option value="score_desc">Điểm cao nhất</option>
+              </select>
+            </div>
 
             <button
               onClick={fetchLiveProctor}
@@ -241,19 +315,26 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
             filteredCandidates.map((c) => {
               const isLocked = c.is_locked || c.status === 'LOCKED_VIOLATION';
               const isDone = c.status === 'SUBMITTED';
+              const { allowedMinutes, elapsedSec, remainingSec, isInProgress } = getCandidateTimings(c);
+              const isOvertime = isInProgress && remainingSec <= 0;
+              const isLowTime = isInProgress && remainingSec > 0 && remainingSec <= 300;
+              const subBadge = getSubmissionBadgeMeta(c.submission_type, c.submission_type_display);
 
               return (
                 <div
                   key={c.session_id}
-                  className={`flex flex-col sm:flex-row items-start sm:items-center justify-between p-3.5 rounded-2xl border transition-all ${
+                  className={`flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 p-3.5 rounded-2xl border transition-all ${
                     isLocked
                       ? 'border-red-500/50 bg-red-950/20'
+                      : isOvertime
+                      ? 'border-rose-500/60 bg-rose-950/20'
                       : isDone
                       ? 'border-emerald-500/30 bg-slate-950/40'
                       : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-[240px]">
+                  {/* Candidate Identity & Submission Method */}
+                  <div className="flex items-center gap-3 min-w-[235px]">
                     <div
                       className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-bold text-xs ${
                         isLocked
@@ -265,12 +346,16 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
                     >
                       {c.full_name.charAt(0)}
                     </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-sm text-white">{c.full_name}</span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-sm text-white truncate">{c.full_name}</span>
                         {isLocked && (
-                          <span className="rounded-md bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-400 border border-red-500/30 flex items-center gap-1">
+                          <span
+                            className="rounded-md bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-400 border border-red-500/30 flex items-center gap-1"
+                            title={c.lock_reason || 'Bị khóa phiên thi'}
+                          >
                             <Lock className="h-2.5 w-2.5" /> BỊ KHÓA
+                            {c.total_score !== null && c.total_score !== undefined ? ` (${c.total_score}đ)` : ''}
                           </span>
                         )}
                         {isDone && (
@@ -278,18 +363,88 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
                             <CheckCircle2 className="h-2.5 w-2.5" /> ĐÃ NỘP ({c.total_score}đ)
                           </span>
                         )}
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        {c.class_name} • SBD: <span className="font-mono text-slate-300">{c.school_id}</span>
-                        {c.extra_time_minutes > 0 && (
-                          <span className="ml-2 text-amber-400 font-bold">+{c.extra_time_minutes}p</span>
+                        {(isDone || isLocked) && subBadge && (
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold border ${subBadge.className}`}
+                            title={c.lock_reason || subBadge.label}
+                          >
+                            {subBadge.label}
+                          </span>
                         )}
                       </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        {c.class_name} • SBD: <span className="font-mono text-slate-300">{c.school_id}</span>
+                        {c.extra_time_minutes > 0 && (
+                          <span className="ml-2 text-amber-400 font-bold">+{c.extra_time_minutes}p gia hạn</span>
+                        )}
+                      </div>
+                      {isLocked && c.lock_reason && (
+                        <div className="text-[10px] text-red-300/90 mt-0.5 truncate max-w-[320px]" title={c.lock_reason}>
+                          Lý do: {c.lock_reason}
+                        </div>
+                      )}
                     </div>
                   </div>
 
+                  {/* Live Time Telemetry */}
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                    {isInProgress ? (
+                      <>
+                        <div
+                          className="flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 text-slate-300"
+                          title={`Bắt đầu làm lúc ${formatTimeShort(c.start_time)}`}
+                        >
+                          <Clock className="h-3.5 w-3.5 text-slate-400" />
+                          <span>Vào: <strong className="text-slate-100">{formatTimeShort(c.start_time)}</strong></span>
+                        </div>
+                        <div
+                          className="flex items-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-sky-300"
+                          title="Thời gian thí sinh đã làm bài"
+                        >
+                          <Timer className="h-3.5 w-3.5" />
+                          <span>Đã làm: <strong>{formatCountdownMMSS(elapsedSec)}</strong></span>
+                        </div>
+                        <div
+                          className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 ${
+                            isOvertime
+                              ? 'border-rose-500/60 bg-rose-500/20 text-rose-300 animate-pulse'
+                              : isLowTime
+                              ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                              : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                          }`}
+                          title={`Quỹ thời gian: ${allowedMinutes} phút`}
+                        >
+                          <Hourglass className="h-3.5 w-3.5" />
+                          <span>
+                            {isOvertime ? (
+                              <>Hết giờ (<strong>+{formatCountdownMMSS(Math.abs(remainingSec))}</strong>)</>
+                            ) : (
+                              <>Còn: <strong>{formatCountdownMMSS(remainingSec)}</strong>/{allowedMinutes}p</>
+                            )}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 px-2.5 py-1.5 text-slate-300">
+                          <Clock className="h-3.5 w-3.5 text-slate-400" />
+                          <span>
+                            {formatTimeShort(c.start_time)} → <strong className="text-slate-100">{formatTimeShort(c.submit_time)}</strong>
+                          </span>
+                        </div>
+                        <div
+                          className="flex items-center gap-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1.5 text-indigo-300"
+                          title={`Tổng thời gian hoàn thành trên quỹ ${allowedMinutes} phút`}
+                        >
+                          <Timer className="h-3.5 w-3.5" />
+                          <span>Làm: <strong>{formatDurationCompact(elapsedSec)}</strong></span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
                   {/* Progress & Violations */}
-                  <div className="my-2 sm:my-0 flex items-center gap-4 w-full sm:w-auto">
+                  <div className="flex items-center gap-3 w-full lg:w-auto">
                     <div className="w-32">
                       <div className="flex justify-between text-[10px] text-slate-400 mb-1">
                         <span>Tiến độ</span>
@@ -307,7 +462,7 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 min-w-[70px]">
+                    <div className="flex items-center gap-1 min-w-[54px]">
                       <AlertTriangle
                         className={`h-3.5 w-3.5 ${
                           c.violation_count > 0 ? 'text-amber-400' : 'text-slate-600'

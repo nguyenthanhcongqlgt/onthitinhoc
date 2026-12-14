@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { ExamSitting } from '../../types';
 import { sittingsApi } from '../../services/api';
 import { X, BarChart3, RotateCcw, CheckCircle2, Clock, ShieldAlert, AlertTriangle } from 'lucide-react';
+import { formatDurationCompact, formatTimeShort, getSubmissionBadgeMeta } from '../../utils/examTimeUtils';
 
 interface SittingResultsModalProps {
   sitting: ExamSitting;
@@ -107,11 +108,28 @@ export const SittingResultsModal: React.FC<SittingResultsModalProps> = ({ sittin
           <div className="bg-slate-900 rounded-xl border border-slate-800 overflow-x-auto overflow-y-hidden shadow-xl">
             <table className="w-full text-left text-sm whitespace-nowrap">
               <thead className="bg-slate-800/50 border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
-                <tr><th className="p-4 w-12 text-center">#</th><th className="p-4">Họ và Tên</th><th className="p-4">Lớp</th><th className="p-4">Mã Đề Thi</th><th className="p-4">Trạng Thái</th><th className="p-4 text-center">Tổng Điểm</th></tr>
+                <tr>
+                  <th className="p-4 w-12 text-center">#</th>
+                  <th className="p-4">Họ và Tên</th>
+                  <th className="p-4">Lớp</th>
+                  <th className="p-4">Mã Đề Thi</th>
+                  <th className="p-4">Trạng Thái</th>
+                  <th className="p-4">Thời Gian Làm</th>
+                  <th className="p-4">Hình Thức Nộp</th>
+                  <th className="p-4 text-center">Tổng Điểm</th>
+                </tr>
               </thead>
               <tbody className="divide-y divide-slate-800">
-                {results.length === 0 && !isLoading ? (<tr><td colSpan={6} className="p-8 text-center text-slate-500">Chưa có dữ liệu thí sinh</td></tr>) : 
-                results.map((r, idx) => (
+                {results.length === 0 && !isLoading ? (<tr><td colSpan={8} className="p-8 text-center text-slate-500">Chưa có dữ liệu thí sinh</td></tr>) : 
+                results.map((r, idx) => {
+                  const subBadge = (r.status === 'SUBMITTED' || r.status === 'LOCKED_VIOLATION')
+                    ? getSubmissionBadgeMeta(r.submission_type, r.submission_type_display)
+                    : null;
+                  const durationText = r.duration_spent_display
+                    || (r.duration_spent_seconds !== null && r.duration_spent_seconds !== undefined
+                      ? formatDurationCompact(r.duration_spent_seconds)
+                      : '—');
+                  return (
                   <tr key={idx} className="hover:bg-slate-800/30 transition-colors">
                     <td className="p-4 text-center text-slate-500 font-medium">{idx + 1}</td>
                     <td className="p-4 font-bold text-white">{r.student_name}</td>
@@ -123,9 +141,28 @@ export const SittingResultsModal: React.FC<SittingResultsModalProps> = ({ sittin
                       {r.status === 'LOCKED_VIOLATION' && <span className="inline-flex items-center gap-1 text-red-400 text-xs font-bold bg-red-500/10 px-2 py-1 rounded-lg border border-red-500/20"><ShieldAlert className="w-3.5 h-3.5"/>Khóa vi phạm</span>}
                       {r.status === 'NOT_STARTED' && <span className="inline-flex items-center gap-1 text-slate-500 text-xs font-bold bg-slate-800 px-2 py-1 rounded-lg border border-slate-700">Chưa thi</span>}
                     </td>
+                    <td className="p-4">
+                      <div className="font-mono text-xs font-semibold text-slate-200">{durationText}</div>
+                      {r.start_time && (
+                        <div className="text-[10px] text-slate-500 mt-0.5 font-mono">
+                          {formatTimeShort(r.start_time)}
+                          {r.submit_time ? ` → ${formatTimeShort(r.submit_time)}` : ''}
+                        </div>
+                      )}
+                    </td>
+                    <td className="p-4">
+                      {subBadge ? (
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-semibold ${subBadge.className}`}>
+                          {subBadge.label}
+                        </span>
+                      ) : (
+                        <span className="text-slate-600 text-xs">—</span>
+                      )}
+                    </td>
                     <td className="p-4 text-center font-bold text-amber-400 text-base">{r.total_score !== null ? r.total_score.toFixed(2) : '-'}</td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

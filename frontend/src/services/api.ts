@@ -473,6 +473,8 @@ export const assessmentApi = {
       part1_answers: Array<{ question_id: number; selected_option_id: number | null }>;
       part2_answers: Array<{ question_id: number; sub_answers: Record<string, boolean> }>;
       selected_branch: 'CS' | 'ICT' | 'BOTH';
+      is_auto_submit?: boolean;
+      submission_type?: 'MANUAL' | 'AUTO_TIMEOUT';
     }
   ) => {
     const res = await apiClient.post(`/assessment/sessions/${sessionId}/submit/`, data);

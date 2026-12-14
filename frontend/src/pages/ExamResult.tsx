@@ -6,6 +6,7 @@ import { ExamSessionDetail } from '../types';
 import { MathFormula } from '../components/exam/MathFormula';
 import { CodeViewer } from '../components/exam/CodeViewer';
 import { QuestionDisputeModal } from '../components/exam/QuestionDisputeModal';
+import { formatDurationCompact, formatTimeShort, getSubmissionBadgeMeta } from '../utils/examTimeUtils';
 import {
   Home,
   Award,
@@ -177,9 +178,23 @@ export const ExamResult: React.FC = () => {
               <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
                 Giáo viên đã cấu hình giữ bí mật điểm số cho kỳ thi này. Điểm số và xếp hạng của bạn sẽ được Thầy/Cô công bố sau khi toàn bộ các lớp hoàn thành bài thi.
               </p>
-              <div className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 border border-slate-800 px-3 py-1.5 text-xs text-slate-300 font-semibold">
+              <div className="inline-flex flex-wrap items-center justify-center gap-2 rounded-lg bg-slate-900 border border-slate-800 px-3 py-1.5 text-xs text-slate-300 font-semibold">
                 <span>Trạng thái: </span>
                 <strong className="text-emerald-400">{session.status_display}</strong>
+                {(() => {
+                  const subMeta = getSubmissionBadgeMeta(session.submission_type, session.submission_type_display);
+                  if (!subMeta || subMeta.label.toLowerCase() === (session.status_display || '').toLowerCase()) return null;
+                  return (
+                    <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${subMeta.className}`}>
+                      {subMeta.label}
+                    </span>
+                  );
+                })()}
+                {session.duration_spent_seconds !== null && session.duration_spent_seconds !== undefined && (
+                  <span className="text-sky-300 font-mono">
+                    • Làm bài: {formatDurationCompact(session.duration_spent_seconds)}
+                  </span>
+                )}
               </div>
             </div>
           ) : (
@@ -196,9 +211,30 @@ export const ExamResult: React.FC = () => {
                     </span>
                     <span className="text-sm font-semibold text-slate-400">/ {session.exam_total_points ?? '20.00'} điểm</span>
                   </div>
-                  <p className="text-xs text-slate-400">
-                    Trạng thái: <strong className="text-slate-200">{session.status_display}</strong>
-                  </p>
+                  <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 pt-1">
+                    <span className="text-xs text-slate-400">
+                      Trạng thái: <strong className="text-slate-200">{session.status_display}</strong>
+                    </span>
+                    {(() => {
+                      const subMeta = getSubmissionBadgeMeta(session.submission_type, session.submission_type_display);
+                      if (!subMeta || subMeta.label.toLowerCase() === (session.status_display || '').toLowerCase()) return null;
+                      return (
+                        <span className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${subMeta.className}`}>
+                          {subMeta.label}
+                        </span>
+                      );
+                    })()}
+                  </div>
+                  {(session.duration_spent_seconds !== null && session.duration_spent_seconds !== undefined) && (
+                    <p className="text-[11px] text-slate-400 font-mono">
+                      Thời lượng: <strong className="text-sky-300">{formatDurationCompact(session.duration_spent_seconds)}</strong>
+                      {session.start_time && (
+                        <span className="text-slate-500">
+                          {' '}({formatTimeShort(session.start_time)}{session.submit_time ? ` → ${formatTimeShort(session.submit_time)}` : ''})
+                        </span>
+                      )}
+                    </p>
+                  )}
                 </div>
 
                 {/* Part Breakdown */}

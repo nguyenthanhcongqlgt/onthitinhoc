@@ -30,6 +30,7 @@ import { SittingsTab } from '../components/exam/SittingsTab';
 import { BankTab } from '../components/bank/BankTab';
 import { ThemeToggle } from '../components/common/ThemeToggle';
 import { PaginationBar } from '../components/common/PaginationBar';
+import { formatDurationCompact, getSubmissionBadgeMeta } from '../utils/examTimeUtils';
 import {
   Home,
   GraduationCap,
@@ -1547,7 +1548,7 @@ export const TeacherDashboard: React.FC = () => {
           );
 
           const handleExportExcel = () => {
-            const header = ['Học sinh', 'Lớp', 'Đề thi', 'Nhánh P2', 'Điểm P1', 'Điểm P2', 'Tổng điểm', 'Cảnh báo vi phạm', 'Trạng thái', 'Thời gian bắt đầu', 'Thời gian nộp bài'];
+            const header = ['Học sinh', 'Lớp', 'Đề thi', 'Nhánh P2', 'Điểm P1', 'Điểm P2', 'Tổng điểm', 'Cảnh báo vi phạm', 'Trạng thái', 'Hình thức nộp', 'Thời gian bắt đầu', 'Thời gian nộp bài', 'Thời lượng làm bài'];
             const csvRows = [header.join(',')];
             
             for (const s of filteredSessions) {
@@ -1561,8 +1562,10 @@ export const TeacherDashboard: React.FC = () => {
                 s.total_score,
                 s.violation_count,
                 '"' + s.status_display + '"',
+                '"' + (s.submission_type_display || '') + '"',
                 '"' + (s.start_time ? new Date(s.start_time).toLocaleString('vi-VN') : '') + '"',
-                '"' + (s.submit_time ? new Date(s.submit_time).toLocaleString('vi-VN') : '') + '"'
+                '"' + (s.submit_time ? new Date(s.submit_time).toLocaleString('vi-VN') : '') + '"',
+                '"' + (s.duration_spent_seconds !== null && s.duration_spent_seconds !== undefined ? formatDurationCompact(s.duration_spent_seconds) : '') + '"'
               ];
               csvRows.push(row.join(','));
             }
@@ -1688,6 +1691,11 @@ export const TeacherDashboard: React.FC = () => {
                             <td className="px-4 py-4 text-[10px] text-slate-400">
                               <div>Bắt đầu: {s.start_time ? new Date(s.start_time).toLocaleString('vi-VN') : ''}</div>
                               {s.submit_time && <div className="text-slate-500">Nộp: {new Date(s.submit_time).toLocaleString('vi-VN')}</div>}
+                              {s.duration_spent_seconds !== null && s.duration_spent_seconds !== undefined && (
+                                <div className="text-sky-400 font-mono font-semibold mt-0.5">
+                                  Làm: {formatDurationCompact(s.duration_spent_seconds)}
+                                </div>
+                              )}
                             </td>
                             <td className="px-4 py-4">
                               <span className="inline-flex rounded-md bg-indigo-500/20 px-2 py-0.5 font-mono text-[11px] font-bold text-indigo-300">
@@ -1707,17 +1715,28 @@ export const TeacherDashboard: React.FC = () => {
                               )}
                             </td>
                             <td className="px-4 py-4">
-                              <span
-                                className={`inline-flex rounded-md px-2 py-0.5 text-[11px] font-bold ${
-                                  s.status === 'SUBMITTED'
-                                    ? 'bg-emerald-500/20 text-emerald-300'
-                                    : s.status === 'LOCKED_VIOLATION'
-                                    ? 'bg-red-500/20 text-red-300'
-                                    : 'bg-amber-500/20 text-amber-300'
-                                }`}
-                              >
-                                {s.status_display}
-                              </span>
+                              <div className="flex flex-col items-start gap-1">
+                                <span
+                                  className={`inline-flex rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                                    s.status === 'SUBMITTED'
+                                      ? 'bg-emerald-500/20 text-emerald-300'
+                                      : s.status === 'LOCKED_VIOLATION'
+                                      ? 'bg-red-500/20 text-red-300'
+                                      : 'bg-amber-500/20 text-amber-300'
+                                  }`}
+                                >
+                                  {s.status_display}
+                                </span>
+                                {(s.status === 'SUBMITTED' || s.status === 'LOCKED_VIOLATION') && (() => {
+                                  const subMeta = getSubmissionBadgeMeta(s.submission_type, s.submission_type_display);
+                                  if (!subMeta || subMeta.label.toLowerCase() === (s.status_display || '').toLowerCase()) return null;
+                                  return (
+                                    <span className={`inline-flex rounded border px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${subMeta.className}`}>
+                                      {subMeta.label}
+                                    </span>
+                                  );
+                                })()}
+                              </div>
                             </td>
                             <td className="px-5 py-4 text-right">
                               <button

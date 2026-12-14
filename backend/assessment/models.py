@@ -15,6 +15,12 @@ class ExamSession(models.Model):
         ICT = 'ICT', 'Tin học Ứng dụng (ICT)'
         BOTH = 'BOTH', 'Cả CS và ICT'
 
+    class SubmissionType(models.TextChoices):
+        MANUAL = 'MANUAL', 'Tự bấm nộp'
+        AUTO_TIMEOUT = 'AUTO_TIMEOUT', 'Hết giờ tự nộp'
+        FORCE_TEACHER = 'FORCE_TEACHER', 'GV thu bài'
+        AUTO_VIOLATION = 'AUTO_VIOLATION', 'Khóa do vi phạm'
+
     student = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -41,6 +47,13 @@ class ExamSession(models.Model):
     )
     start_time = models.DateTimeField(auto_now_add=True, verbose_name='Thời gian bắt đầu')
     submit_time = models.DateTimeField(null=True, blank=True, verbose_name='Thời gian nộp bài')
+    submission_type = models.CharField(
+        max_length=20,
+        choices=SubmissionType.choices,
+        blank=True,
+        default='',
+        verbose_name='Hình thức nộp bài'
+    )
     
     total_score = models.DecimalField(max_digits=5, decimal_places=2, default=0.00, verbose_name='Tổng điểm')
     part1_score = models.DecimalField(max_digits=5, decimal_places=2, default=0.00, verbose_name='Điểm Phần I')
@@ -73,6 +86,47 @@ class ExamSession(models.Model):
             models.Index(fields=['student', 'exam', 'status']),
             models.Index(fields=['exam', 'status']),
         ]
+
+    def get_resolved_submission_type(self):
+        """Trả về cặp (code, label tiếng Việt) cho hình thức nộp bài (có fallback cho dữ liệu cũ)."""
+        if self.submission_type:
+            return self.submission_type, self.get_submission_type_display()
+        if self.status == self.Status.IN_PROGRESS:
+            return '', ''
+        if self.status == self.Status.LOCKED_VIOLATION:
+            reason_l = (self.lock_reason or '').lower()
+            if 'quá thời gian' in reason_l or 'quá hạn' in reason_l or 'hết giờ' in reason_l:
+                return self.SubmissionType.AUTO_TIMEOUT, 'Hết giờ tự nộp'
+            return self.SubmissionType.AUTO_VIOLATION, 'Khóa do vi phạm'
+        if self.status == self.Status.SUBMITTED:
+            return self.SubmissionType.MANUAL, 'Đã nộp bài'
+        return '', ''
+
+    def get_duration_spent_seconds(self, now=None):
+        """Tính số giây thực tế thí sinh đã làm bài (trả về None nếu bài đã nộp nhưng thiếu submit_time)."""
+        from django.utils import timezone
+        if not self.start_time:
+            return None
+        if self.status in [self.Status.SUBMITTED, self.Status.LOCKED_VIOLATION]:
+            if not self.submit_time:
+                return None
+            return max(0, int((self.submit_time - self.start_time).total_seconds()))
+        end_ts = now or timezone.now()
+        return max(0, int((end_ts - self.start_time).total_seconds()))
+
+    @staticmethod
+    def format_duration_vn(seconds):
+        if seconds is None:
+            return '-'
+        total = max(0, int(seconds))
+        hours = total // 3600
+        mins = (total % 3600) // 60
+        secs = total % 60
+        if hours > 0:
+            return f"{hours}g {mins:02d}p {secs:02d}s"
+        if mins > 0:
+            return f"{mins}p {secs:02d}s"
+        return f"{secs}s"
 
     def __str__(self):
         return f"{self.student.full_name or self.student.username} - {self.exam.title} ({self.total_score}đ - {self.get_status_display()})"

@@ -606,6 +606,8 @@ export const ExamRoom: React.FC = () => {
           part1_answers: part1Formatted,
           part2_answers: part2Formatted,
           selected_branch: effectiveBranch as any,
+          is_auto_submit: isAutoSubmit,
+          submission_type: isAutoSubmit ? 'AUTO_TIMEOUT' : 'MANUAL',
         });
 
         // Clean up cache

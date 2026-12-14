@@ -1586,6 +1586,7 @@ class ExamAnalyticsView(APIView):
                 submitted_ids_set.add(stu_id)
                 enrolled_first = s.student.enrolled_classrooms.first()
                 cls_display = s.student.class_name or (enrolled_first.name if enrolled_first else 'Chưa phân lớp')
+                dur_sec = s.get_duration_spent_seconds()
                 entries.append({
                     "session_id": s.id,
                     "student_id": s.student_id,
@@ -1595,7 +1596,12 @@ class ExamAnalyticsView(APIView):
                     "percentage": None,
                     "attempts_count": ExamSession.objects.filter(exam=exam, student_id=stu_id).count(),
                     "status": "IN_PROGRESS",
+                    "start_time": s.start_time.strftime('%H:%M:%S %d/%m/%Y') if s.start_time else None,
                     "submit_time": None,
+                    "duration_spent_seconds": dur_sec,
+                    "duration_spent_display": ExamSession.format_duration_vn(dur_sec),
+                    "submission_type": "",
+                    "submission_type_display": "Đang làm bài",
                     "violation_count": s.violation_count,
                     "grade_classification": None,
                     "grade_classification_display": "Đang làm bài"
@@ -1615,7 +1621,12 @@ class ExamAnalyticsView(APIView):
                         "percentage": None,
                         "attempts_count": 0,
                         "status": "NOT_STARTED",
+                        "start_time": None,
                         "submit_time": None,
+                        "duration_spent_seconds": None,
+                        "duration_spent_display": "-",
+                        "submission_type": "",
+                        "submission_type_display": "",
                         "violation_count": 0,
                         "grade_classification": None,
                         "grade_classification_display": "Chưa làm"
@@ -1629,6 +1640,8 @@ class ExamAnalyticsView(APIView):
             return Response({
                 "exam_id": exam.id,
                 "exam_title": exam.title,
+                "exam_type": exam.exam_type,
+                "include_student_question_details": True,
                 "total_submissions": 0,
                 "average_score": 0.0,
                 "highest_score": 0.0,
@@ -1679,6 +1692,13 @@ class ExamAnalyticsView(APIView):
             key=lambda s: (-float(s.total_score), s.submit_time or timezone.now())
         )
         class_student_results = []
+        skipped_branches_by_sid = {}
+        session_display_meta = {}
+        student_session_counts = {}
+        for s in sorted_student_sessions:
+            student_session_counts[s.student_id] = student_session_counts.get(s.student_id, 0) + 1
+        student_seen_idx = {}
+
         for rank, s in enumerate(sorted_student_sessions, start=1):
             sc = float(s.total_score)
             if sc >= 0.8 * max_scale:
@@ -1701,9 +1721,33 @@ class ExamAnalyticsView(APIView):
             cls_display = s.student.class_name or (enrolled_first.name if enrolled_first else 'Chưa phân lớp')
 
             breakdown = ScoringMatrixEngine.compute_session_breakdown(s, exam_questions=exam_questions)
+            skipped_br = set()
+            if breakdown['part2_cs']['status'] in ('NOT_SELECTED', 'SKIPPED'):
+                skipped_br.add('CS')
+            if breakdown['part2_ict']['status'] in ('NOT_SELECTED', 'SKIPPED'):
+                skipped_br.add('ICT')
+            skipped_branches_by_sid[s.id] = skipped_br
+
+            student_seen_idx[s.student_id] = student_seen_idx.get(s.student_id, 0) + 1
+            base_name = s.student.full_name or s.student.username
+            display_name = (
+                f"{base_name} (Lần {student_seen_idx[s.student_id]})"
+                if student_session_counts.get(s.student_id, 1) > 1
+                else base_name
+            )
+            session_display_meta[s.id] = {
+                "session_id": s.id,
+                "student_id": s.student_id,
+                "student_name": display_name,
+                "student_class": cls_display,
+            }
+
             legacy_bd = breakdown.get('legacy_branch_breakdown')
             cs_total_score = legacy_bd['cs']['total_score'] if legacy_bd else None
             ict_total_score = legacy_bd['ict']['total_score'] if legacy_bd else None
+
+            sub_type_code, sub_type_label = s.get_resolved_submission_type()
+            dur_sec = s.get_duration_spent_seconds()
 
             class_student_results.append({
                 "rank": rank,
@@ -1720,7 +1764,12 @@ class ExamAnalyticsView(APIView):
                 "ict_total_score": ict_total_score,
                 "section_summary": {k: v for k, v in breakdown.items() if k != 'legacy_branch_breakdown'},
                 "selected_branch": s.selected_branch,
+                "start_time": s.start_time.strftime('%H:%M:%S %d/%m/%Y') if s.start_time else '-',
                 "submit_time": s.submit_time.strftime('%H:%M:%S %d/%m/%Y') if s.submit_time else '-',
+                "duration_spent_seconds": dur_sec,
+                "duration_spent_display": ExamSession.format_duration_vn(dur_sec),
+                "submission_type": sub_type_code,
+                "submission_type_display": sub_type_label,
                 "violation_count": s.violation_count,
                 "status": s.status,
                 "grade_classification": grade_code,
@@ -1728,7 +1777,16 @@ class ExamAnalyticsView(APIView):
             })
 
         # 8. Question difficulty & discrimination index
-        questions_qs = exam.questions.all().order_by('part_type', 'branch', 'order_index')
+        branch_rank = {'COMMON': 0, 'CS': 1, 'ICT': 2}
+        questions_qs = sorted(
+            exam_questions,
+            key=lambda q: (
+                0 if q.part_type == Question.PartType.PART_I else 1,
+                branch_rank.get(q.branch or 'COMMON', 9),
+                q.order_index,
+                q.id,
+            )
+        )
         questions_analysis = []
 
         sorted_sessions = list(sessions.order_by('-total_score'))
@@ -1813,7 +1871,12 @@ class ExamAnalyticsView(APIView):
                 "percentage": round((sr['total_score'] / max_scale) * 100, 1) if max_scale > 0 else 0,
                 "attempts_count": ExamSession.objects.filter(exam=exam, student_id=sr['student_id']).count(),
                 "status": sr['status'],
+                "start_time": sr.get('start_time'),
                 "submit_time": sr['submit_time'],
+                "duration_spent_seconds": sr.get('duration_spent_seconds'),
+                "duration_spent_display": sr.get('duration_spent_display'),
+                "submission_type": sr.get('submission_type', ''),
+                "submission_type_display": sr.get('submission_type_display', ''),
                 "violation_count": sr['violation_count'],
                 "grade_classification": sr['grade_classification'],
                 "grade_classification_display": sr['grade_classification_display']
@@ -1826,34 +1889,129 @@ class ExamAnalyticsView(APIView):
             submission_rate['total_assigned'] = max(assigned_qs_count, total_submissions)
             submission_rate['percentage'] = round((total_submissions / max(submission_rate['total_assigned'], 1)) * 100, 2)
 
-        # --- Per Question Breakdown ---
+        # --- Per Question Breakdown (kèm chi tiết từng HS khi là đề HSG hoặc ít người tham gia <= 20) ---
+        from .hsg_report import evaluate_part2_subitems
+
+        STUDENT_DETAIL_THRESHOLD = 20
+        include_student_question_details = (
+            exam.exam_type == Exam.ExamType.HSG or total_submissions <= STUDENT_DETAIL_THRESHOLD
+        )
+
+        # Prefetch toàn bộ câu trả lời trong 1 query duy nhất
+        all_answers_qs = StudentAnswer.objects.filter(
+            session__in=sessions
+        ).select_related('session__student', 'selected_option')
+        answers_by_sq = {(a.session_id, a.question_id): a for a in all_answers_qs}
+        answers_count_by_q = {}
+        for (_, qid) in answers_by_sq.keys():
+            answers_count_by_q[qid] = answers_count_by_q.get(qid, 0) + 1
+
         per_question_breakdown = []
         for q in questions_qs:
-            answers = StudentAnswer.objects.filter(session__in=sessions, question=q)
-            ans_count = answers.count()
-            
+            opts_sorted = sorted(list(q.options.all()), key=lambda o: (o.order_index, o.id))
+            ans_count = answers_count_by_q.get(q.id, 0)
+
+            correct_count = 0
+            wrong_count = 0
+            partial_count = 0
+            skipped_count = 0
+            correct_answer_label = None
+            subitem_keys = []
+            student_details = []
+
             if q.part_type == Question.PartType.PART_I:
-                answered_qs = answers.filter(selected_option__isnull=False)
-                correct_count = answered_qs.filter(is_correct=True).count()
-                wrong_count = answered_qs.filter(is_correct=False).count()
-                partial_count = 0
-                skipped_count = (total_submissions - ans_count) + answers.filter(selected_option__isnull=True).count()
+                correct_opt = next((o for o in opts_sorted if o.is_correct), None)
+                correct_answer_label = (correct_opt.label or '').upper().rstrip('.') if correct_opt else None
+
+                for s in sorted_student_sessions:
+                    ans = answers_by_sq.get((s.id, q.id))
+                    has_choice = bool(ans and (ans.selected_option_id is not None or bool(ans.selected_option_label)))
+                    if not has_choice:
+                        skipped_count += 1
+                        st_status = 'SKIPPED'
+                        chosen_lbl = '—'
+                    else:
+                        if ans.selected_option:
+                            chosen_lbl = (ans.selected_option.label or '').upper().rstrip('.')
+                        else:
+                            chosen_lbl = (ans.selected_option_label or '').upper().rstrip('.')
+                        if ans.is_correct:
+                            correct_count += 1
+                            st_status = 'CORRECT'
+                        else:
+                            wrong_count += 1
+                            st_status = 'WRONG'
+
+                    if include_student_question_details:
+                        meta = session_display_meta[s.id]
+                        student_details.append({
+                            "session_id": meta["session_id"],
+                            "student_id": meta["student_id"],
+                            "student_name": meta["student_name"],
+                            "student_class": meta["student_class"],
+                            "status": st_status,
+                            "chosen_label": chosen_lbl or '—',
+                            "score_awarded": round(float(ans.score_awarded), 2) if ans else 0.0,
+                        })
             else:
-                # Part II: 4 subitems
-                unanswered_count = answers.filter(part2_answers={}).count()
-                answered_qs = answers.exclude(part2_answers={})
-                correct_count = answered_qs.filter(correct_subitems_count=4).count()
-                wrong_count = answered_qs.filter(correct_subitems_count=0).count()
-                partial_count = answered_qs.filter(correct_subitems_count__gt=0, correct_subitems_count__lt=4).count()
-                skipped_count = (total_submissions - ans_count) + unanswered_count
-            
+                for o_idx, opt in enumerate(opts_sorted):
+                    lbl = (opt.label or chr(97 + o_idx)).lower().rstrip('.)')
+                    subitem_keys.append({'label': lbl, 'key': 'Đ' if opt.is_correct else 'S'})
+
+                total_subs = len(opts_sorted) or 4
+                for s in sorted_student_sessions:
+                    ans = answers_by_sq.get((s.id, q.id))
+                    eval_p2 = evaluate_part2_subitems(q, ans)
+                    q_br = q.branch or 'COMMON'
+                    is_branch_skipped = (
+                        q_br != 'COMMON'
+                        and q_br in skipped_branches_by_sid.get(s.id, set())
+                        and not eval_p2['has_any']
+                    )
+
+                    if not eval_p2['has_any']:
+                        skipped_count += 1
+                        st_status = 'SKIPPED'
+                        c_sub = 0
+                    else:
+                        c_sub = eval_p2['correct_count']
+                        if c_sub >= total_subs:
+                            correct_count += 1
+                            st_status = 'CORRECT'
+                        elif c_sub == 0:
+                            wrong_count += 1
+                            st_status = 'WRONG'
+                        else:
+                            partial_count += 1
+                            st_status = 'PARTIAL'
+
+                    if include_student_question_details:
+                        meta = session_display_meta[s.id]
+                        student_details.append({
+                            "session_id": meta["session_id"],
+                            "student_id": meta["student_id"],
+                            "student_name": meta["student_name"],
+                            "student_class": meta["student_class"],
+                            "status": st_status,
+                            "is_branch_skipped": is_branch_skipped,
+                            "correct_subitems_count": c_sub,
+                            "total_subitems": total_subs,
+                            "score_awarded": round(float(ans.score_awarded), 2) if ans else 0.0,
+                            "correct_items": eval_p2['correct_items'],
+                            "wrong_items": eval_p2['wrong_items'],
+                            "unanswered_items": eval_p2['unanswered_items'],
+                            "subitems": eval_p2['subitems'],
+                        })
+
+            clean_content = (q.content or '').strip().replace('\n', ' ')
             total_for_pct = max(total_submissions, 1)
-            per_question_breakdown.append({
+            item_payload = {
                 "question_id": q.id,
                 "order_index": q.order_index,
                 "part_type": q.part_type,
                 "branch": q.branch,
-                "content_snippet": (q.content[:60] + '...') if len(q.content) > 60 else q.content,
+                "content_snippet": (clean_content[:60] + '...') if len(clean_content) > 60 else clean_content,
+                "full_content": (clean_content[:260] + '...') if len(clean_content) > 260 else clean_content,
                 "total_attempts": ans_count,
                 "correct_count": correct_count,
                 "wrong_count": wrong_count,
@@ -1862,12 +2020,20 @@ class ExamAnalyticsView(APIView):
                 "correct_percentage": round((correct_count / total_for_pct) * 100, 1),
                 "wrong_percentage": round((wrong_count / total_for_pct) * 100, 1),
                 "partial_percentage": round((partial_count / total_for_pct) * 100, 1),
-                "skipped_percentage": round((skipped_count / total_for_pct) * 100, 1)
-            })
+                "skipped_percentage": round((skipped_count / total_for_pct) * 100, 1),
+            }
+            if include_student_question_details:
+                item_payload["correct_answer"] = correct_answer_label
+                item_payload["subitem_keys"] = subitem_keys
+                item_payload["student_details"] = student_details
+
+            per_question_breakdown.append(item_payload)
 
         return Response({
             "exam_id": exam.id,
             "exam_title": exam.title,
+            "exam_type": exam.exam_type,
+            "include_student_question_details": include_student_question_details,
             "total_submissions": total_submissions,
             "average_score": avg_score,
             "highest_score": highest_score,
@@ -1980,7 +2146,7 @@ class ExportExamExcelView(APIView):
             'Điểm P1', 'Số câu đúng P1',
             'Điểm P2 Chung', 'Điểm P2 CS', 'Điểm P2 ICT',
             'Nhánh tính điểm', 'Điểm P2', 'Tổng điểm', 'Kết luận tính điểm',
-            'Xếp loại', 'Thời gian nộp', 'Vi phạm'
+            'Xếp loại', 'Bắt đầu làm', 'Thời gian nộp', 'Thời lượng làm bài', 'Hình thức nộp', 'Vi phạm'
         ]
         for col, header in enumerate(headers, 1):
             cell = ws.cell(row=1, column=col, value=header)
@@ -2020,6 +2186,9 @@ class ExportExamExcelView(APIView):
             eff_br = bd['conclusion']['effective_branch']
             eff_br_label = 'CS' if eff_br == 'CS' else ('ICT' if eff_br == 'ICT' else 'Chỉ Phần Chung')
 
+            _, sub_label = s.get_resolved_submission_type()
+            dur_str = ExamSession.format_duration_vn(s.get_duration_spent_seconds())
+
             ws.append([
                 idx,
                 s.student.full_name or s.student.username,
@@ -2035,7 +2204,10 @@ class ExportExamExcelView(APIView):
                 float(s.total_score),
                 bd['conclusion']['formula_text'],
                 grade,
+                s.start_time.strftime('%H:%M:%S %d/%m/%Y') if s.start_time else '-',
                 s.submit_time.strftime('%H:%M:%S %d/%m/%Y') if s.submit_time else '-',
+                dur_str,
+                sub_label or '-',
                 s.violation_count
             ])
 
@@ -2307,6 +2479,10 @@ class ExamSittingViewSet(viewsets.ModelViewSet):
                     status=ExamSession.Status.IN_PROGRESS
                 ).first()
 
+            active_s = session or in_progress
+            sub_code, sub_label = active_s.get_resolved_submission_type() if active_s else ('', '')
+            dur_sec = active_s.get_duration_spent_seconds() if active_s else None
+
             results.append({
                 'student_id': assignment.student.id,
                 'student_name': assignment.student.full_name,
@@ -2314,13 +2490,18 @@ class ExamSittingViewSet(viewsets.ModelViewSet):
                 'student_id_code': assignment.student.student_id or '',
                 'exam_id': assignment.exam.id,
                 'exam_title': assignment.exam.title,
-                'session_id': session.id if session else (in_progress.id if in_progress else None),
-                'status': session.status if session else (in_progress.status if in_progress else 'NOT_STARTED'),
+                'session_id': active_s.id if active_s else None,
+                'status': active_s.status if active_s else 'NOT_STARTED',
                 'total_score': float(session.total_score) if session else None,
                 'part1_score': float(session.part1_score) if session else None,
                 'part2_score': float(session.part2_score) if session else None,
+                'start_time': active_s.start_time.isoformat() if active_s and active_s.start_time else None,
                 'submit_time': session.submit_time.isoformat() if session and session.submit_time else None,
-                'violation_count': session.violation_count if session else (in_progress.violation_count if in_progress else 0),
+                'duration_spent_seconds': dur_sec,
+                'duration_spent_display': ExamSession.format_duration_vn(dur_sec) if dur_sec is not None else '-',
+                'submission_type': sub_code,
+                'submission_type_display': sub_label,
+                'violation_count': active_s.violation_count if active_s else 0,
             })
 
         # Sắp xếp theo lớp → điểm giảm dần
