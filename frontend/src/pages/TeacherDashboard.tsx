@@ -28,7 +28,7 @@ const StudentExamTrackingModal = React.lazy(() => import('../components/exam/Stu
 import { SystemStatsTab } from '../components/admin/SystemStatsTab';
 import { SittingsTab } from '../components/exam/SittingsTab';
 import { BankTab } from '../components/bank/BankTab';
-import { ThemeToggle } from '../components/common/ThemeToggle';
+import { AppShell, AppShellSidebarGroup } from '../components/common/AppShell';
 import { PaginationBar } from '../components/common/PaginationBar';
 import { formatDurationCompact, getSubmissionBadgeMeta } from '../utils/examTimeUtils';
 import {
@@ -79,6 +79,9 @@ import {
   FolderSymlink,
   BookOpen,
   Download,
+  Crown,
+  Clock,
+  Info,
 } from 'lucide-react';
 
 export const TeacherDashboard: React.FC = () => {
@@ -112,6 +115,9 @@ export const TeacherDashboard: React.FC = () => {
   // Question Feedbacks / Disputes state
   const [feedbacks, setFeedbacks] = useState<QuestionFeedback[]>([]);
   const [reviewingFeedback, setReviewingFeedback] = useState<QuestionFeedback | null>(null);
+  const [rejectingFeedback, setRejectingFeedback] = useState<QuestionFeedback | null>(null);
+  const [rejectReason, setRejectReason] = useState<string>('');
+  const [isRejectingFeedback, setIsRejectingFeedback] = useState<boolean>(false);
   const [feedbackFilter, setFeedbackFilter] = useState<'ALL' | 'PENDING' | 'ACCEPTED' | 'REJECTED'>('ALL');
 
   // Classroom management states
@@ -390,243 +396,219 @@ export const TeacherDashboard: React.FC = () => {
     });
   };
 
+  const pendingFeedbackCount = feedbacks.filter((f) => f.status === 'PENDING').length;
+
+  const sidebarGroups: AppShellSidebarGroup[] = [
+    {
+      title: 'Tổ chức Thi',
+      items: [
+        {
+          id: 'EXAMS',
+          label: 'Ngân hàng Đề thi',
+          icon: <FileText className="h-4 w-4" />,
+          badge: exams.length,
+          active: activeTab === 'EXAMS',
+          onClick: () => setActiveTab('EXAMS'),
+        },
+        {
+          id: 'SITTINGS',
+          label: 'Ca thi & Phòng thi',
+          icon: <Users className="h-4 w-4" />,
+          badge: sittings.length,
+          active: activeTab === 'SITTINGS',
+          onClick: () => setActiveTab('SITTINGS'),
+        },
+        {
+          id: 'SESSIONS',
+          label: 'Lịch sử Bài làm',
+          icon: <Activity className="h-4 w-4" />,
+          badge: sessions.length,
+          active: activeTab === 'SESSIONS',
+          onClick: () => setActiveTab('SESSIONS'),
+        },
+      ],
+    },
+    {
+      title: 'Nội dung & Ngân hàng',
+      items: [
+        {
+          id: 'QUESTION_BANK',
+          label: 'Thư viện Câu hỏi',
+          icon: <Layers className="h-4 w-4" />,
+          badge: bankQuestions.length,
+          onClick: () => navigate('/teacher/question-bank'),
+        },
+        {
+          id: 'AUTO_GENERATE',
+          label: 'Tạo đề Tự động',
+          icon: <Settings2 className="h-4 w-4" />,
+          onClick: () => navigate('/teacher/auto-generate'),
+        },
+        {
+          id: 'PLAYGROUND',
+          label: 'Phòng Thực hành Code',
+          icon: <Code2 className="h-4 w-4" />,
+          onClick: () => navigate('/playground'),
+        },
+      ],
+    },
+    {
+      title: 'Lớp & Phản ánh',
+      items: [
+        {
+          id: 'CLASSES',
+          label: 'Quản lý Lớp học',
+          icon: <GraduationCap className="h-4 w-4" />,
+          badge: classRooms.length,
+          active: activeTab === 'CLASSES',
+          onClick: () => setActiveTab('CLASSES'),
+        },
+        {
+          id: 'FEEDBACKS',
+          label: 'Phản ánh Câu hỏi',
+          icon: <Flag className="h-4 w-4" />,
+          badge: pendingFeedbackCount > 0 ? pendingFeedbackCount : feedbacks.length,
+          active: activeTab === 'FEEDBACKS',
+          onClick: () => setActiveTab('FEEDBACKS'),
+        },
+      ],
+    },
+    ...(isAdmin
+      ? [
+          {
+            title: 'Hệ thống Admin',
+            items: [
+              {
+                id: 'USERS',
+                label: 'Quản lý Người dùng',
+                icon: <Users className="h-4 w-4" />,
+                badge: usersList.length,
+                active: activeTab === 'USERS',
+                onClick: () => setActiveTab('USERS'),
+              },
+              {
+                id: 'TEACHERS',
+                label: 'Duyệt Giáo viên',
+                icon: <UserCheck className="h-4 w-4" />,
+                badge: pendingTeachers.length,
+                active: activeTab === 'TEACHERS',
+                onClick: () => setActiveTab('TEACHERS'),
+              },
+              {
+                id: 'STATS',
+                label: 'Thống kê Toàn trường',
+                icon: <BarChart3 className="h-4 w-4" />,
+                active: activeTab === 'STATS',
+                onClick: () => setActiveTab('STATS'),
+              },
+            ],
+          },
+        ]
+      : []),
+  ];
+
+  const handleConfirmRejectFeedback = async () => {
+    if (!rejectingFeedback) return;
+    setIsRejectingFeedback(true);
+    try {
+      await examsApi.reviewQuestionFeedback(rejectingFeedback.id, {
+        status: 'REJECTED',
+        teacher_reply: rejectReason.trim(),
+      });
+      toast.success(`Đã từ chối phản ánh của ${rejectingFeedback.student_name}.`);
+      setRejectingFeedback(null);
+      setRejectReason('');
+      fetchData();
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || 'Không thể cập nhật phản ánh.');
+    } finally {
+      setIsRejectingFeedback(false);
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 pb-16">
-      {/* Top Navbar */}
-      <header className="border-b border-slate-800 bg-slate-950/80 backdrop-blur-md sticky top-0 z-30">
-        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Link
-              to="/"
-              className="flex items-center gap-3 group hover:opacity-90 transition-opacity"
-              title="Về Trang Chủ"
-            >
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 shadow-md group-hover:scale-105 transition-transform">
-                <Shield className="h-6 w-6 text-white" />
-              </div>
-              <div className="flex flex-col justify-center">
-                <span className="font-extrabold text-sm sm:text-base tracking-tight text-white group-hover:text-blue-400 transition-colors uppercase leading-tight whitespace-nowrap">
-                  Web App Ôn thi trắc nghiệm
-                </span>
-                <span className="font-extrabold text-xs sm:text-sm tracking-tight text-blue-400 transition-colors uppercase leading-tight whitespace-nowrap">
-                  Môn Tin học THPT
-                </span>
-                <p className="text-[9px] sm:text-[10px] font-semibold text-emerald-400 uppercase mt-0.5 whitespace-nowrap">
-                  {isAdmin ? 'SUPER ADMIN (THẦY CÔNG)' : 'BẢNG ĐIỀU KHIỂN GIÁO VIÊN BỘ MÔN'}
-                </p>
-              </div>
-            </Link>
+    <AppShell
+      title="Không gian Quản lý & Giảng dạy"
+      subtitle={`${isAdmin ? 'Super Admin' : 'Giáo viên Bộ môn'} • ${user?.full_name || user?.username || ''}`}
+      icon={<Shield className="h-5 w-5" />}
+      backTo="/"
+      backLabel="Trang chủ"
+      maxWidthClass="max-w-[1600px]"
+      sidebarGroups={sidebarGroups}
+      sidebarFooter={
+        <div className="space-y-2 text-xs">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-1">
+            <div className="font-bold text-slate-200 truncate">{user?.full_name || user?.username}</div>
+            <div className="text-[11px] font-semibold text-blue-400 uppercase">{user?.role}</div>
           </div>
-
-          <div className="flex items-center gap-2 sm:gap-3">
-            <Link
-              to="/"
-              className="flex items-center gap-1.5 px-3 py-2 text-sm font-bold text-slate-400 hover:text-blue-500 hover:bg-blue-500/10 rounded-xl transition-all whitespace-nowrap"
-              title="Về Trang Chủ hệ thống"
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowAISettingsModal(true)}
+              className="flex items-center justify-center gap-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-2 text-[11px] font-semibold text-indigo-300 hover:bg-indigo-500/20 transition-colors cursor-pointer"
+              title="Cài đặt API Key và AI"
             >
-              <Home className="h-4 w-4" />
-              <span className="hidden sm:inline">Trang Chủ</span>
-            </Link>
-
-            <Link
-              to="/playground"
-              className="flex items-center gap-1.5 px-3 py-2 text-sm font-bold text-slate-400 hover:text-emerald-500 hover:bg-emerald-500/10 rounded-xl transition-all whitespace-nowrap"
-              title="Góc Thực Hành Lập Trình & CSDL (Python, C++, SQL, HTML/CSS)"
+              <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Cài đặt AI</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowTwoFactorModal(true)}
+              className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-2 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20 transition-colors cursor-pointer"
+              title="Bảo mật 2FA"
             >
-              <Code2 className="h-4 w-4" />
-              <span className="hidden sm:inline">Góc Thực Hành ⚡</span>
-            </Link>
-
-            {/* Utility Icons */}
-            <div className="flex items-center gap-1 sm:gap-1.5 ml-2">
-              <ThemeToggle variant="switch-only" className="mr-1" />
-
-              <button
-                onClick={() => setShowAISettingsModal(true)}
-                className="p-2 rounded-lg text-slate-400 hover:text-indigo-400 hover:bg-indigo-500/10 transition-colors"
-                title="Cài đặt API Key và AI"
-              >
-                <Bot className="h-4 w-4 sm:h-5 sm:w-5" />
-              </button>
-
-              <Link
-                to="/change-password"
-                className="p-2 rounded-lg text-slate-400 hover:text-blue-400 hover:bg-blue-500/10 transition-colors"
-                title="Cài đặt tài khoản"
-              >
-                <UserCheck className="h-4 w-4 sm:h-5 sm:w-5" />
-              </Link>
-
-              <button
-                onClick={() => setShowTwoFactorModal(true)}
-                className="p-2 rounded-lg text-slate-400 hover:text-emerald-400 hover:bg-emerald-500/10 transition-colors relative"
-                title="Bảo mật 2FA"
-              >
-                {user?.is_two_factor_enabled ? (
-                  <ShieldCheck className="h-4 w-4 sm:h-5 sm:w-5 text-emerald-400" />
-                ) : (
-                  <Shield className="h-4 w-4 sm:h-5 sm:w-5" />
-                )}
-                {user?.is_two_factor_enabled && (
-                  <span className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400 border border-slate-900"></span>
-                )}
-              </button>
-            </div>
-
-            {/* User Profile & Logout */}
-            <div className="flex items-center gap-2 border-l border-slate-700/50 pl-2 sm:pl-4 ml-1">
-              <div className="hidden lg:block text-right">
-                <div className="text-[13px] font-bold text-slate-200">{user?.full_name || user?.username}</div>
-                <div className="text-[10px] text-slate-400 uppercase font-semibold">{user?.role}</div>
-              </div>
-              <button
-                onClick={logout}
-                className="p-2 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition-colors"
-                title="Đăng xuất"
-              >
-                <LogOut className="h-4 w-4 sm:h-5 sm:w-5" />
-              </button>
-            </div>
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>2FA</span>
+            </button>
           </div>
+          <Link
+            to="/change-password"
+            className="flex items-center justify-center gap-1.5 w-full rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-[11px] font-semibold text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
+          >
+            <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Đổi mật khẩu</span>
+          </Link>
         </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 mt-6 space-y-6">
+      }
+      headerActions={
+        <>
+          <Link
+            to="/teacher/create-exam"
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 px-3 py-2 text-xs font-bold text-white shadow-sm transition-colors"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Tạo Đề Mới</span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => setShowAISettingsModal(true)}
+            className="p-2 rounded-xl border border-slate-800 bg-slate-950/70 text-slate-300 hover:text-indigo-400 hover:border-indigo-500/40 transition-colors cursor-pointer"
+            title="Cài đặt API Key và AI"
+            aria-label="Cài đặt AI"
+          >
+            <Bot className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowTwoFactorModal(true)}
+            className="p-2 rounded-xl border border-slate-800 bg-slate-950/70 text-slate-300 hover:text-emerald-400 hover:border-emerald-500/40 transition-colors relative cursor-pointer"
+            title="Bảo mật 2FA"
+            aria-label="Bảo mật 2FA"
+          >
+            {user?.is_two_factor_enabled ? (
+              <ShieldCheck className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+            ) : (
+              <Shield className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+        </>
+      }
+    >
         {actionMsg && (
           <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs font-semibold text-emerald-300 shadow-md">
             {actionMsg}
           </div>
         )}
-
-        {/* Navigation Tabs Bar */}
-        <div className="flex items-center gap-2 border-b border-slate-800 pb-3 overflow-x-auto">
-          <button
-            onClick={() => setActiveTab('EXAMS')}
-            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all ${
-              activeTab === 'EXAMS'
-                ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
-                : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-            }`}
-          >
-            <FileText className="h-4 w-4" />
-            <span>Ngân Hàng Đề Thi ({exams.length})</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('SITTINGS')}
-            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all ${
-              activeTab === 'SITTINGS'
-                ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/30'
-                : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-            }`}
-          >
-            <Users className="h-4 w-4" />
-            <span>Ca Thi ({sittings.length})</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('SESSIONS')}
-            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all ${
-              activeTab === 'SESSIONS'
-                ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
-                : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-            }`}
-          >
-            <Activity className="h-4 w-4" />
-            <span>Lịch Sử Bài Thi ({sessions.length})</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('CLASSES')}
-            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all ${
-              activeTab === 'CLASSES'
-                ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30'
-                : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-            }`}
-          >
-            <GraduationCap className="h-4 w-4" />
-            <span>Quản Lý Lớp Học ({classRooms.length})</span>
-          </button>
-
-          <Link
-            to="/teacher/question-bank"
-            className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-          >
-            <Layers className="h-4 w-4" />
-            <span>Thư Viện Câu Hỏi ({bankQuestions.length})</span>
-          </Link>
-
-          <Link
-            to="/teacher/auto-generate"
-            className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-          >
-            <Settings2 className="h-4 w-4" />
-            <span>Tạo Đề Tự Động</span>
-          </Link>
-
-          <button
-            onClick={() => setActiveTab('FEEDBACKS')}
-            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all relative ${
-              activeTab === 'FEEDBACKS'
-                ? 'bg-red-600 text-white shadow-lg shadow-red-600/30'
-                : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-            }`}
-          >
-            <Flag className="h-4 w-4" />
-            <span>Phản Ánh Câu Hỏi ({feedbacks.length})</span>
-            {feedbacks.filter((f) => f.status === 'PENDING').length > 0 && (
-              <span className="ml-1 rounded-full bg-amber-400 text-slate-950 px-1.5 py-0.2 text-[10px] font-black animate-pulse">
-                {feedbacks.filter((f) => f.status === 'PENDING').length}
-              </span>
-            )}
-          </button>
-
-          {isAdmin && (
-            <>
-              <button
-                onClick={() => setActiveTab('USERS')}
-                className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all ${
-                  activeTab === 'USERS'
-                    ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
-                    : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-                }`}
-              >
-                <Users className="h-4 w-4" />
-                <span>Quản Lý Người Dùng ({usersList.length})</span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab('TEACHERS')}
-                className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all ${
-                  activeTab === 'TEACHERS'
-                    ? 'bg-amber-600 text-white shadow-lg shadow-amber-600/30'
-                    : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-                }`}
-              >
-                <UserCheck className="h-4 w-4" />
-                <span>Duyệt Giáo Viên</span>
-                {pendingTeachers.length > 0 && (
-                  <span className="rounded-full bg-amber-400 text-slate-950 px-1.5 py-0.2 text-[10px] font-black">
-                    {pendingTeachers.length}
-                  </span>
-                )}
-              </button>
-
-              <button
-                onClick={() => setActiveTab('STATS')}
-                className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all ${
-                  activeTab === 'STATS'
-                    ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
-                    : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-                }`}
-              >
-                <BarChart3 className="h-4 w-4" />
-                <span>Thống Kê Toàn Trường</span>
-              </button>
-            </>
-          )}
-        </div>
 
         {/* TAB 1: EXAMS MANAGEMENT */}
         {activeTab === 'EXAMS' && (() => {
@@ -1125,8 +1107,8 @@ export const TeacherDashboard: React.FC = () => {
                               : 'text-purple-400 hover:text-purple-300'
                           }`}
                         >
-                          <Trophy className="h-3.5 w-3.5 text-amber-400" />
-                          <span>🏆 Đề HSG ({hsgExams.length})</span>
+                          <Trophy className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                          <span>Đề HSG ({hsgExams.length})</span>
                         </button>
 
                         <button
@@ -1138,8 +1120,8 @@ export const TeacherDashboard: React.FC = () => {
                               : 'text-cyan-400 hover:text-cyan-300'
                           }`}
                         >
-                          <GraduationCap className="h-3.5 w-3.5 text-cyan-300" />
-                          <span>🎓 Tốt Nghiệp ({tnExams.length})</span>
+                          <GraduationCap className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
+                          <span>Tốt Nghiệp ({tnExams.length})</span>
                         </button>
                       </div>
 
@@ -1182,7 +1164,8 @@ export const TeacherDashboard: React.FC = () => {
                               : 'text-blue-400 hover:bg-blue-950/40'
                           }`}
                         >
-                          <span>👑 Đề của tôi ({myExams.length})</span>
+                          <Crown className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Đề của tôi ({myExams.length})</span>
                         </button>
                         <button
                           type="button"
@@ -1266,13 +1249,13 @@ export const TeacherDashboard: React.FC = () => {
                                 >
                                   {isHSG ? (
                                     <>
-                                      <Trophy className="h-3 w-3 text-amber-400" />
-                                      <span>🏆 Đề HSG THPT</span>
+                                      <Trophy className="h-3 w-3 text-amber-400" aria-hidden="true" />
+                                      <span>Đề HSG THPT</span>
                                     </>
                                   ) : (
                                     <>
-                                      <GraduationCap className="h-3 w-3 text-cyan-300" />
-                                      <span>🎓 Ôn Tốt Nghiệp</span>
+                                      <GraduationCap className="h-3 w-3 text-cyan-300" aria-hidden="true" />
+                                      <span>Ôn Tốt Nghiệp</span>
                                     </>
                                   )}
                                 </span>
@@ -1316,12 +1299,14 @@ export const TeacherDashboard: React.FC = () => {
                                 )}
 
                                 {exam.is_owner ? (
-                                  <span className="rounded-md bg-blue-500/20 text-blue-300 border border-blue-500/40 px-2 py-0.5 font-bold text-[10px] flex items-center gap-1">
-                                    👑 Của tôi
+                                  <span className="rounded-md bg-blue-500/20 text-blue-300 border border-blue-500/40 px-2 py-0.5 font-bold text-[11px] inline-flex items-center gap-1">
+                                    <Crown className="h-3 w-3" aria-hidden="true" />
+                                    Của tôi
                                   </span>
                                 ) : (
-                                  <span className="rounded-md bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 px-2 py-0.5 font-bold text-[10px] flex items-center gap-1">
-                                    👥 {exam.creator_name || 'Giáo viên khác'}
+                                  <span className="rounded-md bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 px-2 py-0.5 font-bold text-[11px] inline-flex items-center gap-1">
+                                    <Users className="h-3 w-3" aria-hidden="true" />
+                                    {exam.creator_name || 'Giáo viên khác'}
                                   </span>
                                 )}
 
@@ -1336,7 +1321,10 @@ export const TeacherDashboard: React.FC = () => {
                               <div className="space-y-1 text-xs text-slate-400 pt-1">
                                 <div className="flex items-center justify-between">
                                   <span>Thời gian làm bài:</span>
-                                  <span className="font-semibold text-slate-200">⏱️ {exam.duration_minutes} phút</span>
+                                  <span className="font-semibold text-slate-200 inline-flex items-center gap-1">
+                                    <Clock className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                                    {exam.duration_minutes} phút
+                                  </span>
                                 </div>
                                 <div className="flex items-center justify-between">
                                   <span>Phân quyền lớp:</span>
@@ -1351,7 +1339,10 @@ export const TeacherDashboard: React.FC = () => {
                                 {exam.access_code && (
                                   <div className="flex items-center justify-between text-amber-400">
                                     <span>Mã bảo vệ:</span>
-                                    <span className="font-mono font-bold">🔒 {exam.access_code}</span>
+                                    <span className="font-mono font-bold inline-flex items-center gap-1">
+                                      <Lock className="h-3 w-3" aria-hidden="true" />
+                                      {exam.access_code}
+                                    </span>
                                   </div>
                                 )}
                               </div>
@@ -2110,18 +2101,10 @@ export const TeacherDashboard: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => {
-                              const reply = window.prompt('Nhập lý do từ chối phản ánh này (nếu có):', '');
-                              if (reply !== null) {
-                                examsApi.reviewQuestionFeedback(fb.id, {
-                                  status: 'REJECTED',
-                                  teacher_reply: reply,
-                                }).then(() => {
-                                  setActionMsg(`Đã từ chối phản ánh của ${fb.student_name}.`);
-                                  fetchData();
-                                });
-                              }
+                              setRejectingFeedback(fb);
+                              setRejectReason('');
                             }}
-                            className="inline-flex items-center gap-1 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs font-bold text-red-300 hover:bg-red-500/20 transition-all"
+                            className="inline-flex items-center gap-1 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs font-bold text-red-300 hover:bg-red-500/20 transition-all cursor-pointer"
                           >
                             <XCircle className="h-4 w-4" />
                             <span>Từ chối</span>
@@ -2377,7 +2360,6 @@ export const TeacherDashboard: React.FC = () => {
         {isAdmin && activeTab === 'STATS' && (
           <SystemStatsTab systemStats={systemStats} />
         )}
-      </main>
       <React.Suspense fallback={null}>
         {/* Docx Import Modal */}
         <DocxImportModal
@@ -2594,8 +2576,65 @@ export const TeacherDashboard: React.FC = () => {
           {...confirmConfig} 
           onCancel={() => setConfirmConfig(prev => ({...prev, isOpen: false}))} 
         />
+
+        {rejectingFeedback && (
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="reject-feedback-title"
+          >
+            <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                <h3 id="reject-feedback-title" className="text-sm font-bold text-white flex items-center gap-2">
+                  <XCircle className="h-4 w-4 text-red-400" aria-hidden="true" />
+                  Từ chối phản ánh của {rejectingFeedback.student_name}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setRejectingFeedback(null)}
+                  aria-label="Đóng"
+                  className="p-1 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <label htmlFor="reject-reason-input" className="block font-semibold text-slate-300">
+                  Lý do từ chối / Giải thích gửi học sinh (không bắt buộc):
+                </label>
+                <textarea
+                  id="reject-reason-input"
+                  rows={3}
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  placeholder="Ví dụ: Đáp án chính xác theo chuẩn thuật toán Python..."
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-slate-200 placeholder-slate-500 resize-none focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setRejectingFeedback(null)}
+                  disabled={isRejectingFeedback}
+                  className="rounded-xl border border-slate-800 bg-slate-950 px-4 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800 cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  disabled={isRejectingFeedback}
+                  onClick={handleConfirmRejectFeedback}
+                  className="rounded-xl bg-red-600 hover:bg-red-500 px-4 py-2 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                >
+                  {isRejectingFeedback ? 'Đang xử lý...' : 'Xác nhận từ chối'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </React.Suspense>
-    </div>
+    </AppShell>
   );
 };
 
@@ -2767,8 +2806,11 @@ const ReviewFeedbackModal: React.FC<ReviewFeedbackModalProps> = ({ feedback, onC
             />
           </div>
 
-          <div className="p-3 rounded-xl bg-blue-950/30 border border-blue-800/40 text-blue-300 text-[11px] leading-relaxed">
-            ℹ️ <strong>Cơ chế tự động:</strong> Khi bấm duyệt, hệ thống sẽ sửa đáp án câu hỏi trong đề, tự động quét lại toàn bộ bài thi đã nộp của tất cả học sinh, tính lại điểm theo ma trận Bộ GD&ĐT và cập nhật ngay lập tức.
+          <div className="p-3 rounded-xl bg-blue-950/30 border border-blue-800/40 text-blue-300 text-xs leading-relaxed flex items-start gap-2">
+            <Info className="h-4 w-4 text-blue-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              <strong>Cơ chế tự động:</strong> Khi bấm duyệt, hệ thống sẽ sửa đáp án câu hỏi trong đề, tự động quét lại toàn bộ bài thi đã nộp của tất cả học sinh, tính lại điểm theo ma trận Bộ GD&amp;ĐT và cập nhật ngay lập tức.
+            </span>
           </div>
 
           <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-800">

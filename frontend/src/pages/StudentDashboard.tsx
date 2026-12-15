@@ -32,6 +32,8 @@ import {
   Search,
   Sparkles,
   User,
+  Folder,
+  Ban,
 } from 'lucide-react';
 
 export const StudentDashboard: React.FC = () => {
@@ -199,8 +201,8 @@ export const StudentDashboard: React.FC = () => {
               className="flex items-center gap-1.5 px-3 py-2 text-sm font-bold text-slate-400 hover:text-emerald-500 hover:bg-emerald-500/10 rounded-xl transition-all whitespace-nowrap"
               title="Góc Thực Hành Lập Trình & CSDL (Python, C++, SQL, HTML/CSS)"
             >
-              <Code2 className="h-4 w-4" />
-              <span className="hidden sm:inline">Góc Thực Hành ⚡</span>
+              <Code2 className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Góc Thực Hành</span>
             </Link>
 
             {/* Utility Icons */}
@@ -235,28 +237,30 @@ export const StudentDashboard: React.FC = () => {
       </header>
 
       {/* Main Container */}
-      <main className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 mt-8 space-y-8">
-        {/* Welcome Banner */}
-        <div className="relative overflow-hidden rounded-3xl border border-slate-800 bg-gradient-to-r from-blue-900/60 via-slate-900 to-indigo-950/60 p-6 sm:p-8 shadow-xl">
+      <main className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 mt-6 space-y-6">
+        {/* Compact Welcome Banner (keeps active exams higher above the fold) */}
+        <div className="relative overflow-hidden rounded-3xl border border-slate-800 bg-gradient-to-r from-blue-900/60 via-slate-900 to-indigo-950/60 p-4 sm:p-6 shadow-xl flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="max-w-2xl relative z-10">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/20 px-3 py-1 text-xs font-semibold text-blue-300 mb-3 border border-blue-500/30">
-              <Award className="h-3.5 w-3.5" /> Đấu trường Học sinh Giỏi 2025 - 2026
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-white">
+            <div className="flex items-center gap-2 mb-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/20 px-3 py-0.5 text-xs font-semibold text-blue-300 border border-blue-500/30">
+                <Award className="h-3.5 w-3.5" aria-hidden="true" /> Đấu trường Tin học 2025 - 2026
+              </span>
+            </div>
+            <h2 className="text-xl sm:text-2xl font-extrabold text-white">
               Chào mừng, {user?.full_name || user?.username}!
             </h2>
-            <p className="mt-2 text-sm text-slate-300 leading-relaxed">
-              Các bài thi được thiết kế bám sát cấu trúc đề thi HSG & HSA 2025: Phần I trắc nghiệm nhiều lựa chọn + Phần II trắc nghiệm Đúng/Sai phân hóa định hướng <strong>CS (Khoa học máy tính)</strong> và <strong>ICT (Tin học ứng dụng)</strong>.
+            <p className="mt-1 text-xs sm:text-sm text-slate-300 leading-relaxed">
+              Ôn luyện chuẩn cấu trúc đề thi HSG &amp; Tốt nghiệp THPT 2025: Phần I trắc nghiệm + Phần II Đúng/Sai phân hóa <strong>CS</strong> và <strong>ICT</strong>.
             </p>
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              <Link
-                to="/playground"
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold text-xs shadow-lg shadow-emerald-950/40 transition-all hover:scale-105"
-              >
-                <Code2 className="h-4 w-4" />
-                Mở Góc Thực Hành Code & SQL Sandbox ⚡
-              </Link>
-            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0 relative z-10">
+            <Link
+              to="/playground"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold text-xs shadow-lg shadow-emerald-950/40 transition-all"
+            >
+              <Code2 className="h-4 w-4" aria-hidden="true" />
+              <span>Góc Thực Hành Code &amp; SQL</span>
+            </Link>
           </div>
         </div>
 
@@ -320,8 +324,9 @@ export const StudentDashboard: React.FC = () => {
                       className="h-2 w-2 rounded-full inline-block"
                       style={{ backgroundColor: color }}
                     />
-                    <span>📁 {name}</span>
-                    <span className="text-[10px] opacity-75">({count})</span>
+                    <Folder className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{name}</span>
+                    <span className="text-[11px] opacity-75">({count})</span>
                   </button>
                 );
               })}
@@ -392,7 +397,8 @@ export const StudentDashboard: React.FC = () => {
                       <div className="flex items-start justify-between gap-2 mb-3 flex-wrap">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="inline-flex items-center gap-1 rounded-md bg-emerald-600/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-400 border border-emerald-500/30">
-                            🎓 Lớp: {exam.assigned_classes || 'Toàn trường'}
+                            <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
+                            Lớp: {exam.assigned_classes || 'Toàn trường'}
                           </span>
                           {exam.folder_name && (
                             <span
@@ -403,7 +409,8 @@ export const StudentDashboard: React.FC = () => {
                                 color: exam.folder_color || '#60a5fa',
                               }}
                             >
-                              📁 {exam.folder_name}
+                              <Folder className="h-3 w-3" aria-hidden="true" />
+                              {exam.folder_name}
                             </span>
                           )}
                         </div>
@@ -478,12 +485,14 @@ export const StudentDashboard: React.FC = () => {
                           )}
                         </div>
                       ) : isNotStarted ? (
-                        <div className="w-full text-center py-2.5 px-4 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs font-bold text-amber-300">
-                          ⏳ Chưa mở thi (Đến giờ mới được vào)
+                        <div className="w-full flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs font-bold text-amber-300">
+                          <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Chưa mở thi (Đến giờ mới được vào)</span>
                         </div>
                       ) : isExpired && !existingSession ? (
-                        <div className="w-full text-center py-2.5 px-4 rounded-xl border border-red-500/30 bg-red-500/10 text-xs font-bold text-red-400">
-                          ⛔ Đã hết hạn làm bài
+                        <div className="w-full flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-xl border border-red-500/30 bg-red-500/10 text-xs font-bold text-red-400">
+                          <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Đã hết hạn làm bài</span>
                         </div>
                       ) : isExpired && existingSession ? (
                         <button

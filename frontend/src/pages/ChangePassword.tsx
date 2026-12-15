@@ -134,7 +134,9 @@ export const ChangePassword: React.FC = () => {
     return (
       <div className="min-h-screen bg-slate-950 flex items-center justify-center p-6">
         <div className="bg-slate-900 rounded-3xl p-8 max-w-md w-full text-center border border-emerald-500/30 shadow-2xl">
-          <CheckCircle2 size={64} className="text-emerald-400 mx-auto mb-4 animate-bounce" />
+          <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+            <CheckCircle2 size={36} aria-hidden="true" />
+          </div>
           <h2 className="text-2xl font-bold text-emerald-400 mb-2">Đổi mật khẩu thành công!</h2>
           <p className="text-slate-300 text-sm mb-6">Mật khẩu tài khoản đã được cập nhật. Bạn sẽ được chuyển về trang đăng nhập để đăng nhập lại...</p>
           <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">

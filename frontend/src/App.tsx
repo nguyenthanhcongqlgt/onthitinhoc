@@ -1,8 +1,9 @@
 import React, { Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { ThemeProvider } from './context/ThemeContext';
+import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { Toaster } from 'sonner';
+import { Clock, ShieldBan } from 'lucide-react';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { CommandPalette } from './components/common/CommandPalette';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -57,7 +58,9 @@ const ProtectedRoute: React.FC<{
     return (
       <div className="min-h-screen bg-slate-900 flex items-center justify-center text-center p-8">
         <div className="bg-slate-800 rounded-2xl p-8 max-w-md border border-amber-500/30">
-          <div className="text-amber-400 text-5xl mb-4">⏳</div>
+          <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+            <Clock className="w-7 h-7" aria-hidden="true" />
+          </div>
           <h2 className="text-xl font-bold text-amber-400 mb-3">Tài khoản đang chờ phê duyệt</h2>
           <p className="text-slate-300 mb-6">
             Tài khoản Giáo viên của bạn đang chờ Super Admin phê duyệt. Vui lòng thử lại sau.
@@ -77,7 +80,9 @@ const ProtectedRoute: React.FC<{
     return (
       <div className="min-h-screen bg-slate-900 flex items-center justify-center text-center p-8">
         <div className="bg-slate-800 rounded-2xl p-8 max-w-md border border-red-500/30">
-          <div className="text-red-400 text-5xl mb-4">🚫</div>
+          <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400">
+            <ShieldBan className="w-7 h-7" aria-hidden="true" />
+          </div>
           <h2 className="text-xl font-bold text-red-400 mb-3">Tài khoản bị từ chối</h2>
           <p className="text-slate-300 mb-6">
             Tài khoản của bạn đã bị từ chối truy cập. Vui lòng liên hệ Admin để biết thêm chi tiết.
@@ -239,10 +244,15 @@ export const App: React.FC = () => {
           </ErrorBoundary>
         </BrowserRouter>
         </AuthProvider>
-        <Toaster position="top-right" richColors theme="dark" />
+        <ThemedToaster />
       </ThemeProvider>
     </QueryClientProvider>
   );
+};
+
+const ThemedToaster: React.FC = () => {
+  const { isDarkMode } = useTheme();
+  return <Toaster position="top-right" richColors theme={isDarkMode ? 'dark' : 'light'} />;
 };
 
 export default App;

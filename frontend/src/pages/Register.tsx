@@ -1,9 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { authApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { Home, GraduationCap, UserPlus, CheckCircle, AlertCircle, ArrowLeft } from 'lucide-react';
+import { ProvinceItem, SchoolItem } from '../types';
+import { Home, GraduationCap, UserPlus, CheckCircle, AlertCircle, ArrowLeft, MapPin, Building2, BookOpen, Eye, EyeOff } from 'lucide-react';
 import { ThemeToggle } from '../components/common/ThemeToggle';
+import { SearchableCombobox, ComboboxOption } from '../components/common/SearchableCombobox';
 
 export const Register: React.FC = () => {
   const navigate = useNavigate();
@@ -24,19 +26,152 @@ export const Register: React.FC = () => {
     full_name: '',
     role: 'STUDENT' as 'STUDENT' | 'TEACHER',
     phone_number: '',
+    province: 'Tỉnh Ninh Bình',
     school: 'THPT Quất Lâm',
     class_name: '',
     student_id: '',
   });
 
+  // Province -> School cascading combobox states
+  const [provinces, setProvinces] = useState<ProvinceItem[]>([]);
+  const [selectedProvinceCode, setSelectedProvinceCode] = useState<string>('37'); // Mặc định Tỉnh Ninh Bình (mới)
+  const [schools, setSchools] = useState<SchoolItem[]>([]);
+  const [schoolTypeFilter, setSchoolTypeFilter] = useState<'THPT_ONLY' | 'ALL'>('THPT_ONLY');
+  const [isLoadingProvinces, setIsLoadingProvinces] = useState<boolean>(false);
+  const [isLoadingSchools, setIsLoadingSchools] = useState<boolean>(false);
+
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+
+  const passwordStrength = useMemo(() => {
+    const p = formData.password;
+    if (!p) return null;
+    let score = 0;
+    if (p.length >= 6) score++;
+    if (p.length >= 8) score++;
+    if (/[A-Z]/.test(p) && /[a-z]/.test(p)) score++;
+    if (/[0-9]/.test(p) || /[^A-Za-z0-9]/.test(p)) score++;
+    if (score <= 1) return { label: 'Yếu (nên >= 8 ký tự)', color: 'bg-red-500', text: 'text-red-400', bars: 1 };
+    if (score === 2) return { label: 'Trung bình', color: 'bg-amber-500', text: 'text-amber-400', bars: 2 };
+    if (score === 3) return { label: 'Khá mạnh', color: 'bg-blue-500', text: 'text-blue-400', bars: 3 };
+    return { label: 'Mạnh', color: 'bg-emerald-500', text: 'text-emerald-400', bars: 4 };
+  }, [formData.password]);
+
+  // Load 34 official merged provinces
+  useEffect(() => {
+    let active = true;
+    setIsLoadingProvinces(true);
+    authApi
+      .getProvinces()
+      .then((res) => {
+        if (!active) return;
+        setProvinces(res.results || []);
+      })
+      .catch((err) => console.error('Failed to load provinces:', err))
+      .finally(() => active && setIsLoadingProvinces(false));
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Load schools whenever selectedProvinceCode or schoolTypeFilter changes
+  useEffect(() => {
+    if (!selectedProvinceCode) {
+      setSchools([]);
+      return;
+    }
+    let active = true;
+    setIsLoadingSchools(true);
+    authApi
+      .getSchools({
+        province: selectedProvinceCode,
+        school_type: schoolTypeFilter,
+        limit: 500,
+      })
+      .then((res) => {
+        if (!active) return;
+        setSchools(res.results || []);
+      })
+      .catch((err) => console.error('Failed to load schools:', err))
+      .finally(() => active && setIsLoadingSchools(false));
+    return () => {
+      active = false;
+    };
+  }, [selectedProvinceCode, schoolTypeFilter]);
+
+  const provinceOptions: ComboboxOption[] = useMemo(
+    () =>
+      provinces.map((p) => {
+        const mergedNote =
+          p.merged_from && p.merged_from.length > 1
+            ? `Hợp nhất: ${p.merged_from.join(', ')}`
+            : p.province_type;
+        return {
+          value: p.code,
+          label: p.name,
+          subtitle: mergedNote,
+          badge: `${p.schools_count} trường`,
+          badgeClassName: 'bg-slate-800 text-slate-300 border-slate-700',
+          searchKeywords: `${p.code} ${p.short_name} ${(p.merged_from || []).join(' ')}`,
+        };
+      }),
+    [provinces]
+  );
+
+  const schoolOptions: ComboboxOption[] = useMemo(
+    () =>
+      schools.map((s) => {
+        const subParts: string[] = [];
+        if (s.old_name) subParts.push(`Tên cũ: ${s.old_name}`);
+        if (s.old_province) subParts.push(s.old_province);
+        if (s.district) subParts.push(s.district);
+        return {
+          value: s.name,
+          label: s.name,
+          subtitle: subParts.join(' • '),
+          badge:
+            s.school_type === 'CHUYEN'
+              ? 'Chuyên'
+              : s.school_type === 'GDTX'
+              ? 'GDTX'
+              : undefined,
+          badgeClassName:
+            s.school_type === 'CHUYEN'
+              ? 'bg-amber-500/20 text-amber-300 border-amber-500/35'
+              : 'bg-slate-800 text-slate-400 border-slate-700',
+          searchKeywords: `${s.moet_code} ${s.old_name} ${s.old_province} ${s.district} ${s.address}`,
+        };
+      }),
+    [schools]
+  );
+
+  const handleProvinceChange = (provCode: string) => {
+    setSelectedProvinceCode(provCode);
+    const provObj = provinces.find((p) => p.code === provCode);
+    setFormData((prev) => ({
+      ...prev,
+      province: provObj ? provObj.name : '',
+      school: '',
+    }));
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setSuccessMsg('');
+
+    if (!formData.province.trim()) {
+      setError('Vui lòng chọn Tỉnh / Thành phố!');
+      return;
+    }
+
+    if (!formData.school.trim()) {
+      setError('Vui lòng chọn hoặc nhập tên Trường!');
+      return;
+    }
 
     if (formData.password !== formData.confirm_password) {
       setError('Mật khẩu xác nhận không khớp!');
@@ -115,24 +250,26 @@ export const Register: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setFormData({ ...formData, role: 'STUDENT' })}
-                  className={`py-2.5 px-4 rounded-xl text-xs font-bold border transition-all ${
+                  className={`py-2.5 px-4 rounded-xl text-xs font-bold border transition-all inline-flex items-center justify-center gap-2 cursor-pointer ${
                     formData.role === 'STUDENT'
                       ? 'border-blue-500 bg-blue-600/20 text-blue-300 ring-1 ring-blue-500'
-                      : 'border-slate-800 bg-slate-900 text-slate-400'
+                      : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700'
                   }`}
                 >
-                  🎓 Học sinh / HSG
+                  <GraduationCap className="h-4 w-4" aria-hidden="true" />
+                  <span>Học sinh / HSG</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setFormData({ ...formData, role: 'TEACHER' })}
-                  className={`py-2.5 px-4 rounded-xl text-xs font-bold border transition-all ${
+                  className={`py-2.5 px-4 rounded-xl text-xs font-bold border transition-all inline-flex items-center justify-center gap-2 cursor-pointer ${
                     formData.role === 'TEACHER'
                       ? 'border-indigo-500 bg-indigo-600/20 text-indigo-300 ring-1 ring-indigo-500'
-                      : 'border-slate-800 bg-slate-900 text-slate-400'
+                      : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700'
                   }`}
                 >
-                  👨‍🏫 Giáo viên bộ môn
+                  <BookOpen className="h-4 w-4" aria-hidden="true" />
+                  <span>Giáo viên bộ môn</span>
                 </button>
               </div>
               {formData.role === 'TEACHER' && (
@@ -192,25 +329,83 @@ export const Register: React.FC = () => {
               </div>
             </div>
 
+            {/* Cascading Province (34 merged provinces) -> School Combobox */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Lớp / Đội tuyển</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label htmlFor="reg-province" className="block text-xs font-semibold text-slate-300">
+                    Tỉnh / Thành phố (34 tỉnh mới) *
+                  </label>
+                </div>
+                <SearchableCombobox
+                  id="reg-province"
+                  options={provinceOptions}
+                  value={selectedProvinceCode}
+                  onChange={handleProvinceChange}
+                  isLoading={isLoadingProvinces}
+                  placeholder="Chọn Tỉnh / Thành phố..."
+                  searchPlaceholder="Tìm tỉnh mới hoặc tỉnh cũ (vd: Ninh Bình, Nam Định)..."
+                  emptyText="Không tìm thấy tỉnh/thành phố phù hợp."
+                  icon={<MapPin className="h-3.5 w-3.5 text-blue-400" />}
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1 gap-2">
+                  <label htmlFor="reg-school" className="block text-xs font-semibold text-slate-300 truncate">
+                    Trường THPT ({schools.length}) *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSchoolTypeFilter((prev) => (prev === 'THPT_ONLY' ? 'ALL' : 'THPT_ONLY'))
+                    }
+                    className="text-[10px] font-semibold text-indigo-400 hover:text-indigo-300 whitespace-nowrap"
+                    title="Chuyển đổi hiển thị thêm các Trung tâm GDTX / GDNN-GDTX"
+                  >
+                    {schoolTypeFilter === 'THPT_ONLY' ? '+ Hiện thêm GDTX' : 'Chỉ hiện THPT'}
+                  </button>
+                </div>
+                <SearchableCombobox
+                  id="reg-school"
+                  options={schoolOptions}
+                  value={formData.school}
+                  onChange={(val) => setFormData((prev) => ({ ...prev, school: val }))}
+                  isLoading={isLoadingSchools}
+                  disabled={!selectedProvinceCode}
+                  allowCustom
+                  customPromptPrefix="Dùng tên trường tự nhập"
+                  placeholder={selectedProvinceCode ? 'Chọn trường THPT...' : 'Chọn Tỉnh/TP trước'}
+                  searchPlaceholder="Tìm theo tên mới, tên cũ hoặc huyện (vd: Quất Lâm, Trần Hưng Đạo)..."
+                  emptyText="Chưa có trường khớp — bạn có thể chọn dùng tên tự nhập bên dưới."
+                  icon={<Building2 className="h-3.5 w-3.5 text-indigo-400" />}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  {formData.role === 'TEACHER' ? 'Tổ chuyên môn / Khối dạy' : 'Lớp / Đội tuyển'}
+                </label>
                 <input
                   type="text"
                   value={formData.class_name}
                   onChange={(e) => setFormData({ ...formData, class_name: e.target.value })}
-                  placeholder="vd: 12A1 - Đội tuyển HSG"
+                  placeholder={formData.role === 'TEACHER' ? 'vd: Tổ Tin học' : 'vd: 12A1 - Đội tuyển HSG'}
                   className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Mã học sinh / SBD</label>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  {formData.role === 'TEACHER' ? 'Mã giáo viên (tuỳ chọn)' : 'Mã học sinh / SBD'}
+                </label>
                 <input
                   type="text"
                   value={formData.student_id}
                   onChange={(e) => setFormData({ ...formData, student_id: e.target.value })}
-                  placeholder="vd: QL-2025-09"
+                  placeholder={formData.role === 'TEACHER' ? 'vd: GV-TIN-01' : 'vd: QL-2025-09'}
                   className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
                 />
               </div>
@@ -219,26 +414,68 @@ export const Register: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">Mật khẩu *</label>
-                <input
-                  type="password"
-                  required
-                  value={formData.password}
-                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                  placeholder="••••••••"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
-                />
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    value={formData.password}
+                    onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                    placeholder="••••••••"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 pr-9 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200 cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="h-3.5 w-3.5" aria-hidden="true" /> : <Eye className="h-3.5 w-3.5" aria-hidden="true" />}
+                  </button>
+                </div>
+                {passwordStrength && (
+                  <div className="mt-1.5 space-y-1">
+                    <div className="grid grid-cols-4 gap-1">
+                      {[1, 2, 3, 4].map((bar) => (
+                        <span
+                          key={bar}
+                          className={`h-1 rounded-full transition-colors ${
+                            bar <= passwordStrength.bars ? passwordStrength.color : 'bg-slate-800'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <p className={`text-[11px] font-medium ${passwordStrength.text}`}>
+                      Độ mạnh: {passwordStrength.label}
+                    </p>
+                  </div>
+                )}
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">Xác nhận mật khẩu *</label>
-                <input
-                  type="password"
-                  required
-                  value={formData.confirm_password}
-                  onChange={(e) => setFormData({ ...formData, confirm_password: e.target.value })}
-                  placeholder="••••••••"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
-                />
+                <div className="relative">
+                  <input
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    required
+                    value={formData.confirm_password}
+                    onChange={(e) => setFormData({ ...formData, confirm_password: e.target.value })}
+                    placeholder="••••••••"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 pr-9 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((prev) => !prev)}
+                    aria-label={showConfirmPassword ? 'Ẩn mật khẩu xác nhận' : 'Hiện mật khẩu xác nhận'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200 cursor-pointer"
+                  >
+                    {showConfirmPassword ? <EyeOff className="h-3.5 w-3.5" aria-hidden="true" /> : <Eye className="h-3.5 w-3.5" aria-hidden="true" />}
+                  </button>
+                </div>
+                {formData.confirm_password && formData.confirm_password !== formData.password && (
+                  <p className="mt-1 text-[11px] text-red-400 font-medium">
+                    Mật khẩu xác nhận chưa khớp.
+                  </p>
+                )}
               </div>
             </div>
 

@@ -706,7 +706,7 @@ export const ExamRoom: React.FC = () => {
         if (hoveredOrFocused) {
           const qIdMatch = hoveredOrFocused.id.match(/^question-(\d+)$/);
           if (qIdMatch) {
-            const options = Array.from(hoveredOrFocused.querySelectorAll('div[role="button"]'));
+            const options = Array.from(hoveredOrFocused.querySelectorAll('[data-p1-option="true"], div[role="button"]'));
             const keyMap: Record<string, number> = { 'a': 0, 'b': 1, 'c': 2, 'd': 3 };
             const idx = keyMap[e.key.toLowerCase()];
             if (idx !== undefined && options[idx]) {
@@ -739,7 +739,7 @@ export const ExamRoom: React.FC = () => {
       setSelectedBranch(pendingBranchChoice);
       setShowBranchModal(false);
     } catch (err: any) {
-      alert(err.response?.data?.detail || 'Không thể chọn nhánh này.');
+      toast.error(err.response?.data?.detail || 'Không thể chọn nhánh này.');
     }
   };
 
@@ -902,6 +902,23 @@ export const ExamRoom: React.FC = () => {
   const answeredPart2BranchCount =
     selectedBranch === 'CS' ? answeredPart2CsCount : selectedBranch === 'ICT' ? answeredPart2IctCount : 0;
 
+  const examMeta = payload?.data?.exam;
+  const p1PointPerQuestion = examMeta?.part1_point_per_question;
+  const p1TotalPoints = examMeta?.part1_total_points;
+  const part1ScoringLabel = p1PointPerQuestion
+    ? `${p1PointPerQuestion}đ/câu`
+    : p1TotalPoints && totalPart1Count > 0
+    ? `${Number((p1TotalPoints / totalPart1Count).toFixed(2))}đ/câu`
+    : p1TotalPoints
+    ? `${p1TotalPoints}đ`
+    : '0.25đ/câu';
+
+  const matrixRulesObj = examMeta?.part2_matrix_rules || {};
+  const part2MatrixSummary = ['1', '2', '3', '4']
+    .filter((k) => matrixRulesObj[k] !== undefined)
+    .map((k) => `${k}=${matrixRulesObj[k]}đ`)
+    .join(' • ') || 'Theo ma trận đề';
+
   const renderP2PaletteButton = (q: QuestionMasked) => {
     const answeredSubCount = (q.options || []).filter(
       (opt) => typeof part2Answers[q.id]?.[String(opt.id)] === 'boolean'
@@ -925,19 +942,19 @@ export const ExamRoom: React.FC = () => {
             ? `Chưa hoàn thành: mới chọn ${answeredSubCount}/${q.options.length} ý`
             : 'Chưa làm'
         }`}
-        className={`relative flex h-10 w-10 flex-col items-center justify-center rounded-xl font-bold text-xs transition-all ${
+        className={`relative flex h-10 w-10 flex-col items-center justify-center rounded-xl font-bold text-xs transition-all cursor-pointer ${
           isFlagged
             ? 'bg-amber-400 text-slate-950 shadow-sm ring-2 ring-amber-400/50'
             : isFully
             ? 'bg-indigo-600 text-white shadow-sm'
             : isPartial
-            ? 'border-2 border-indigo-400 bg-indigo-50 text-indigo-700 font-extrabold shadow-sm'
-            : 'border border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-400'
+            ? 'border-2 border-indigo-400 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-extrabold shadow-sm'
+            : 'border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
         }`}
       >
-        <span className={isPartial ? 'text-[10px] -mt-0.5' : ''}>{q.display_number}</span>
+        <span className={isPartial ? 'text-[11px] -mt-0.5' : ''}>{q.display_number}</span>
         {isPartial && (
-          <span className="text-[10px] leading-none text-indigo-600 font-bold">
+          <span className="text-[10px] leading-none text-indigo-600 dark:text-indigo-300 font-bold">
             {answeredSubCount}/{q.options.length}
           </span>
         )}
@@ -950,14 +967,14 @@ export const ExamRoom: React.FC = () => {
 
 
   const renderPaletteContent = () => (
-    <div className="sticky top-20 rounded-3xl border border-slate-200 bg-white p-5 shadow-lg space-y-5">
+    <div className="sticky top-20 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-lg space-y-5">
             {/* Header with Progress */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <h3 className="font-bold text-xs uppercase tracking-wider text-slate-700">
+                <h3 className="font-bold text-xs uppercase tracking-wider text-slate-700 dark:text-slate-300">
                   Bảng Điều Hướng Câu Hỏi
                 </h3>
-                <span className="font-mono text-xs font-bold text-blue-600">
+                <span className="font-mono text-xs font-bold text-blue-600 dark:text-blue-400">
                   {totalAnswered}/{totalQuestions} ({progressPct}%)
                 </span>
               </div>
@@ -967,10 +984,10 @@ export const ExamRoom: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setPaletteFilter('ALL')}
-                  className={`py-1.5 rounded-lg transition-all ${
+                  className={`py-1.5 rounded-lg transition-all cursor-pointer ${
                     paletteFilter === 'ALL'
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                   }`}
                 >
                   Tất cả
@@ -978,10 +995,10 @@ export const ExamRoom: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setPaletteFilter('ANSWERED')}
-                  className={`py-1.5 rounded-lg transition-all ${
+                  className={`py-1.5 rounded-lg transition-all cursor-pointer ${
                     paletteFilter === 'ANSWERED'
                       ? 'bg-blue-600 text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                   }`}
                 >
                   Đã làm
@@ -989,10 +1006,10 @@ export const ExamRoom: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setPaletteFilter('UNANSWERED')}
-                  className={`py-1.5 rounded-lg transition-all ${
+                  className={`py-1.5 rounded-lg transition-all cursor-pointer ${
                     paletteFilter === 'UNANSWERED'
-                      ? 'bg-slate-400 text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      ? 'bg-slate-600 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                   }`}
                 >
                   Chưa
@@ -1000,13 +1017,13 @@ export const ExamRoom: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setPaletteFilter('FLAGGED')}
-                  className={`py-1.5 rounded-lg transition-all flex items-center justify-center gap-0.5 ${
+                  className={`py-1.5 rounded-lg transition-all flex items-center justify-center gap-0.5 cursor-pointer ${
                     paletteFilter === 'FLAGGED'
                       ? 'bg-amber-400 text-slate-950'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                   }`}
                 >
-                  <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-500" />
+                  <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-500" aria-hidden="true" />
                   <span>({flaggedQuestions.size})</span>
                 </button>
               </div>
@@ -1014,11 +1031,11 @@ export const ExamRoom: React.FC = () => {
 
             {/* Part 1 Question Numbers */}
             <div className="space-y-2">
-              <div className="text-[11px] font-bold text-blue-600 flex items-center justify-between">
+              <div className="text-[11px] font-bold text-blue-600 dark:text-blue-400 flex items-center justify-between">
                 <span>Phần I ({totalPart1Count} câu)</span>
                 <span>{answeredPart1Count}/{totalPart1Count}</span>
               </div>
-              <div className="grid grid-cols-5 gap-1.5 max-h-48 overflow-y-auto pr-1">
+              <div className="grid grid-cols-5 gap-1.5 max-h-48 overflow-y-auto pr-1 custom-scrollbar">
                 {part1_questions.map((q) => {
                   const isAnswered = part1Answers[q.id] !== undefined;
                   const isFlagged = flaggedQuestions.has(q.id);
@@ -1034,12 +1051,12 @@ export const ExamRoom: React.FC = () => {
                         const el = document.getElementById(`question-${q.id}`);
                         el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                       }}
-                      className={`relative flex h-10 w-10 items-center justify-center rounded-xl font-bold text-xs transition-all ${
+                      className={`relative flex h-10 w-10 items-center justify-center rounded-xl font-bold text-xs transition-all cursor-pointer ${
                         isFlagged
                           ? 'bg-amber-400 text-slate-950 shadow-sm ring-2 ring-amber-400/50'
                           : isAnswered
                           ? 'bg-blue-600 text-white shadow-sm'
-                          : 'border border-slate-200 bg-slate-50 text-slate-600 hover:border-blue-400'
+                          : 'border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:border-blue-400'
                       }`}
                     >
                       {q.display_number}
@@ -1054,8 +1071,8 @@ export const ExamRoom: React.FC = () => {
 
             {/* Part 2 Common Question Numbers */}
             {part2_common_questions.length > 0 && (
-              <div className="space-y-2 pt-2 border-t border-slate-100">
-                <div className="text-[11px] font-bold text-indigo-600 flex items-center justify-between">
+              <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <div className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 flex items-center justify-between">
                   <span>Phần II - Chung ({part2_common_questions.length} câu)</span>
                   <span>{answeredPart2CommonCount}/{part2_common_questions.length}</span>
                 </div>
@@ -1069,8 +1086,8 @@ export const ExamRoom: React.FC = () => {
             {isBothMode ? (
               <>
                 {part2_cs_questions.length > 0 && (
-                  <div className="space-y-2 pt-2 border-t border-slate-100">
-                    <div className="text-[11px] font-bold text-indigo-600 flex items-center justify-between">
+                  <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <div className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 flex items-center justify-between">
                       <span>Phần II - CS ({part2_cs_questions.length} câu)</span>
                       <span>{answeredPart2CsCount}/{part2_cs_questions.length}</span>
                     </div>
@@ -1080,8 +1097,8 @@ export const ExamRoom: React.FC = () => {
                   </div>
                 )}
                 {part2_ict_questions.length > 0 && (
-                  <div className="space-y-2 pt-2 border-t border-slate-100">
-                    <div className="text-[11px] font-bold text-indigo-600 flex items-center justify-between">
+                  <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <div className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 flex items-center justify-between">
                       <span>Phần II - ICT ({part2_ict_questions.length} câu)</span>
                       <span>{answeredPart2IctCount}/{part2_ict_questions.length}</span>
                     </div>
@@ -1092,8 +1109,8 @@ export const ExamRoom: React.FC = () => {
                 )}
               </>
             ) : selectedBranch !== 'NONE' ? (
-              <div className="space-y-2 pt-2 border-t border-slate-100">
-                <div className="text-[11px] font-bold text-indigo-600 flex items-center justify-between">
+              <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <div className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 flex items-center justify-between">
                   <span>Phần II - {selectedBranch} ({currentPart2BranchQuestions.length} câu)</span>
                   <span>{answeredPart2BranchCount}/{currentPart2BranchQuestions.length}</span>
                 </div>
@@ -1115,7 +1132,7 @@ export const ExamRoom: React.FC = () => {
   );
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col exam-secure-mode select-none relative">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col exam-secure-mode select-none relative">
       {/* Teacher Inspection Preview Banner */}
       {isPreview && (
         <div className="sticky top-0 z-50 bg-gradient-to-r from-emerald-800 via-teal-800 to-indigo-900 text-white px-4 sm:px-6 py-2.5 shadow-md flex items-center justify-between flex-wrap gap-2.5 text-xs border-b border-white/10">
@@ -1210,38 +1227,38 @@ export const ExamRoom: React.FC = () => {
       {/* Network Offline Alert Banner */}
       {!isOnline && (
         <div className="bg-red-600 text-white px-4 py-2.5 text-center text-xs font-bold flex items-center justify-center gap-2 shadow-lg sticky top-0 z-50 animate-pulse">
-          <WifiOff className="h-4 w-4 shrink-0" />
-          <span>⚠️ Đang mất kết nối mạng - Vui lòng không tải lại trang! Các câu trả lời của bạn vẫn đang được lưu an toàn trên máy.</span>
+          <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>Đang mất kết nối mạng - Vui lòng không tải lại trang! Các câu trả lời của bạn vẫn đang được lưu an toàn trên máy.</span>
         </div>
       )}
 
       {/* Network Online Restored Toast */}
       {showOnlineRestoredToast && (
         <div className="bg-emerald-600 text-white px-4 py-2 text-center text-xs font-bold flex items-center justify-center gap-2 shadow-lg sticky top-0 z-50 animate-in fade-in">
-          <Wifi className="h-4 w-4 shrink-0" />
-          <span>🟢 Đã khôi phục kết nối mạng! Dữ liệu bài làm đã được đồng bộ an toàn lên máy chủ.</span>
+          <Wifi className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>Đã khôi phục kết nối mạng! Dữ liệu bài làm đã được đồng bộ an toàn lên máy chủ.</span>
         </div>
       )}
 
       {/* Top Lockdown Header */}
-      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur-md shadow-sm px-4 sm:px-6 py-2.5">
+      <header className="sticky top-0 z-40 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-sm px-4 sm:px-6 py-2.5">
         <div className="max-w-[1600px] mx-auto flex items-center justify-between gap-3">
           {/* Brand & Title */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 font-bold text-white shadow-sm text-sm shrink-0">
               THPT
             </span>
             <div className="truncate max-w-xs sm:max-w-sm md:max-w-md">
-              <h1 className="font-bold text-sm text-slate-900 truncate">
+              <h1 className="font-bold text-sm text-slate-900 dark:text-white truncate">
                 {payload.data.exam.title}
               </h1>
-              <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500">
+              <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                 <span>{isPreview ? (user?.full_name || user?.username || 'Giáo viên') : (user?.full_name || user?.username)}</span>
                 <span>• SBD: {isPreview ? 'GV-XEMTRUOC' : (user?.student_id || 'QL-HSG')}</span>
                 {selectedBranch === 'BOTH' ? (
-                  <span className="text-indigo-600 font-bold">• Chuyên đề: Cả CS & ICT</span>
+                  <span className="text-indigo-600 dark:text-indigo-400 font-bold">• Chuyên đề: Cả CS &amp; ICT</span>
                 ) : selectedBranch !== 'NONE' ? (
-                  <span className="text-indigo-600 font-bold">• Nhánh: {selectedBranch}</span>
+                  <span className="text-indigo-600 dark:text-indigo-400 font-bold">• Nhánh: {selectedBranch}</span>
                 ) : null}
               </div>
             </div>
@@ -1253,12 +1270,12 @@ export const ExamRoom: React.FC = () => {
             <ThemeToggle />
 
             {/* Font Size Zoom Controls */}
-            <div className="flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs font-semibold text-slate-600">
+            <div className="flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-0.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
               <button
                 type="button"
                 onClick={() => setFontSize('sm')}
-                className={`px-2 py-1.5 rounded-lg transition-all ${
-                  fontSize === 'sm' ? 'bg-white text-blue-600 shadow-sm font-bold' : 'hover:text-slate-900'
+                className={`px-2 py-1.5 rounded-lg transition-all cursor-pointer ${
+                  fontSize === 'sm' ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm font-bold' : 'hover:text-slate-900 dark:hover:text-white'
                 }`}
                 title="Cỡ chữ nhỏ"
               >
@@ -1267,8 +1284,8 @@ export const ExamRoom: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setFontSize('md')}
-                className={`px-2 py-1.5 rounded-lg transition-all ${
-                  fontSize === 'md' ? 'bg-white text-blue-600 shadow-sm font-bold' : 'hover:text-slate-900'
+                className={`px-2 py-1.5 rounded-lg transition-all cursor-pointer ${
+                  fontSize === 'md' ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm font-bold' : 'hover:text-slate-900 dark:hover:text-white'
                 }`}
                 title="Cỡ chữ vừa"
               >
@@ -1277,8 +1294,8 @@ export const ExamRoom: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setFontSize('lg')}
-                className={`px-2 py-1.5 rounded-lg transition-all ${
-                  fontSize === 'lg' ? 'bg-white text-blue-600 shadow-sm font-bold' : 'hover:text-slate-900'
+                className={`px-2 py-1.5 rounded-lg transition-all cursor-pointer ${
+                  fontSize === 'lg' ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm font-bold' : 'hover:text-slate-900 dark:hover:text-white'
                 }`}
                 title="Cỡ chữ lớn"
               >
@@ -1291,26 +1308,26 @@ export const ExamRoom: React.FC = () => {
               <div
                 className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-all ${
                   !isOnline
-                    ? 'border-red-300 bg-red-50 text-red-700 animate-pulse'
+                    ? 'border-red-300 dark:border-red-500/40 bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-300'
                     : isSyncing
-                    ? 'border-amber-300 bg-amber-50 text-amber-700'
-                    : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                    ? 'border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
+                    : 'border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
                 }`}
               >
                 {!isOnline ? (
                   <>
-                    <WifiOff className="h-3.5 w-3.5 text-red-600" />
-                    <span>🔴 Mất mạng (Lưu cục bộ)</span>
+                    <WifiOff className="h-3.5 w-3.5 text-red-600 dark:text-red-400" aria-hidden="true" />
+                    <span>Mất mạng (Lưu cục bộ)</span>
                   </>
                 ) : isSyncing ? (
                   <>
-                    <CloudUpload className="h-3.5 w-3.5 text-amber-600 animate-bounce" />
+                    <CloudUpload className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 animate-pulse motion-reduce:animate-none" aria-hidden="true" />
                     <span>Đang lưu lên máy chủ...</span>
                   </>
                 ) : (
                   <>
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                    <span>🟢 Đã lưu lên máy chủ</span>
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                    <span>Đã lưu lên máy chủ</span>
                   </>
                 )}
               </div>
@@ -1318,19 +1335,19 @@ export const ExamRoom: React.FC = () => {
 
             {/* Violation Badge or Preview Immunity */}
             {isPreview ? (
-              <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-700 text-xs font-bold">
-                <Shield className="h-3.5 w-3.5" />
+              <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+                <Shield className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Miễn giám sát (Xem trước)</span>
               </div>
             ) : (
               <div
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors ${
                   violationCount > 0
-                    ? 'border-red-300 bg-red-50 text-red-700 animate-bounce'
-                    : 'border-slate-200 bg-slate-50 text-slate-600'
+                    ? 'border-red-300 dark:border-red-500/50 bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-300'
+                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                 }`}
               >
-                <Shield className="h-3.5 w-3.5" />
+                <Shield className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Vi phạm: {violationCount}/{payload.max_tab_violations}</span>
               </div>
             )}
@@ -1339,20 +1356,20 @@ export const ExamRoom: React.FC = () => {
             <div
               className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl font-mono text-sm font-bold shadow-sm ${
                 isUrgent
-                  ? 'bg-red-600 text-white animate-pulse'
-                  : 'bg-slate-900 text-white'
+                  ? 'bg-red-600 text-white animate-pulse motion-reduce:animate-none'
+                  : 'bg-slate-900 dark:bg-slate-800 text-white border border-transparent dark:border-slate-700'
               }`}
             >
-              <Clock className="h-4 w-4" />
+              <Clock className="h-4 w-4" aria-hidden="true" />
               <span>{formattedTime}</span>
             </div>
 
             {/* Submit Button */}
             <button
               onClick={handleOpenSubmitModal}
-              className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-md hover:bg-emerald-500 transition-all"
+              className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-md hover:bg-emerald-500 transition-all cursor-pointer"
             >
-              <Send className="h-3.5 w-3.5" />
+              <Send className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">{isPreview ? 'Nộp Thử' : 'Nộp Bài'}</span>
             </button>
           </div>
@@ -1360,9 +1377,9 @@ export const ExamRoom: React.FC = () => {
 
         {/* Realtime Progress Bar */}
         <div className="max-w-[1600px] mx-auto mt-2">
-          <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+          <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
             <div
-              className="h-full bg-gradient-to-r from-blue-600 to-indigo-600 transition-all duration-300 rounded-full"
+              className="h-full bg-gradient-to-r from-blue-600 to-indigo-500 transition-all duration-300 rounded-full"
               style={{ width: `${progressPct}%` }}
             />
           </div>
@@ -1375,15 +1392,15 @@ export const ExamRoom: React.FC = () => {
         <main className="lg:col-span-3 space-y-8">
           {/* SECTION 1: PHẦN I */}
           <section className="space-y-5" id="section-part1">
-            <div className="flex items-center justify-between border-b-2 border-blue-600 pb-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-blue-600 pb-2.5">
               <div className="flex items-center gap-2">
-                <Layers className="h-5 w-5 text-blue-600" />
-                <h2 className="font-bold text-lg text-slate-900">
+                <Layers className="h-5 w-5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                <h2 className="font-bold text-lg text-slate-900 dark:text-white">
                   PHẦN I: TRẮC NGHIỆM NHIỀU PHƯƠNG ÁN LỰA CHỌN
                 </h2>
               </div>
-              <span className="text-xs font-bold text-blue-600 bg-blue-50 px-3 py-1 rounded-xl border border-blue-100">
-                {totalPart1Count} Câu • 0.4đ/câu
+              <span className="text-xs font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-500/15 px-3 py-1 rounded-xl border border-blue-100 dark:border-blue-500/30">
+                {totalPart1Count} Câu • {part1ScoringLabel}
               </span>
             </div>
 
@@ -1418,24 +1435,24 @@ export const ExamRoom: React.FC = () => {
 
           {/* SECTION 2: PHẦN II (ĐÚNG / SAI) */}
           <section className="space-y-6 pt-6" id="section-part2">
-            <div className="flex items-center justify-between border-b-2 border-indigo-600 pb-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-indigo-600 pb-2.5">
               <div className="flex items-center gap-2">
-                <Cpu className="h-5 w-5 text-indigo-600" />
-                <h2 className="font-bold text-lg text-slate-900">
+                <Cpu className="h-5 w-5 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+                <h2 className="font-bold text-lg text-slate-900 dark:text-white">
                   PHẦN II: CÂU TRẮC NGHIỆM ĐÚNG / SAI
                 </h2>
               </div>
-              <span className="text-xs font-bold text-indigo-600 bg-indigo-50 px-3 py-1 rounded-xl border border-indigo-100">
-                Ma trận: 1=0.3đ • 2=0.6đ • 3=1.0đ • 4=1.5đ
+              <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-500/15 px-3 py-1 rounded-xl border border-indigo-100 dark:border-indigo-500/30">
+                Ma trận: {part2MatrixSummary}
               </span>
             </div>
 
             {/* Mục A: Phần Chung (cho tất cả thí sinh) */}
             {part2_common_questions.length > 0 && (
               <div className="space-y-4">
-                <div className="flex items-center gap-2 rounded-xl bg-slate-100 px-4 py-2 border border-slate-200">
-                  <Layers className="h-4 w-4 text-indigo-600" />
-                  <h3 className="font-bold text-xs uppercase tracking-wider text-slate-800">
+                <div className="flex items-center gap-2 rounded-xl bg-slate-100 dark:bg-slate-900 px-4 py-2 border border-slate-200 dark:border-slate-800">
+                  <Layers className="h-4 w-4 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+                  <h3 className="font-bold text-xs uppercase tracking-wider text-slate-800 dark:text-slate-200">
                     Mục A. Phần Chung cho tất cả các thí sinh ({part2_common_questions.length} câu)
                   </h3>
                 </div>
@@ -1445,7 +1462,7 @@ export const ExamRoom: React.FC = () => {
                     key={q.id}
                     id={`question-${q.id}`}
                     className={`transition-all duration-300 ${
-                      highlightedQuestionId === q.id ? 'ring-4 ring-amber-400 rounded-3xl animate-pulse' : ''
+                      highlightedQuestionId === q.id ? 'ring-4 ring-amber-400 rounded-3xl animate-pulse motion-reduce:animate-none' : ''
                     }`}
                   >
                     <QuestionCardPart2
@@ -1466,6 +1483,7 @@ export const ExamRoom: React.FC = () => {
                       fontSize={fontSize}
                       allowRunCode={payload.data.exam.allow_run_code ?? true}
                       showAnswerKey={showAnswerKey}
+                      matrixRules={payload.data.exam.part2_matrix_rules}
                     />
                   </div>
                 ))}
@@ -1475,14 +1493,14 @@ export const ExamRoom: React.FC = () => {
             {/* Mục B & C: Phân nhánh Chuyên đề (CS và ICT) */}
             {selectedBranch === 'BOTH' ? (
               <div className="space-y-8 pt-2">
-                <div className="flex items-center justify-between rounded-2xl bg-indigo-50 border border-indigo-200 p-4 shadow-sm">
+                <div className="flex items-center justify-between rounded-2xl bg-indigo-50 dark:bg-indigo-950/35 border border-indigo-200 dark:border-indigo-500/30 p-4 shadow-sm">
                   <div className="flex items-center gap-3">
-                    <Sparkles className="h-6 w-6 text-indigo-600 shrink-0" />
+                    <Sparkles className="h-6 w-6 text-indigo-600 dark:text-indigo-400 shrink-0" aria-hidden="true" />
                     <div>
-                      <span className="text-xs font-bold text-indigo-950 uppercase">
-                        Bạn đang làm cả hai chuyên đề: Khoa học Máy tính (CS) & Tin học Ứng dụng (ICT)
+                      <span className="text-xs font-bold text-indigo-950 dark:text-indigo-200 uppercase">
+                        Bạn đang làm cả hai chuyên đề: Khoa học Máy tính (CS) &amp; Tin học Ứng dụng (ICT)
                       </span>
-                      <p className="text-[11px] text-indigo-700 font-medium">
+                      <p className="text-[11px] text-indigo-700 dark:text-indigo-300 font-medium">
                         Quy chế thi yêu cầu làm đầy đủ tất cả câu hỏi của cả hai chuyên đề (thời gian làm bài giữ nguyên).
                       </p>
                     </div>
@@ -1492,9 +1510,9 @@ export const ExamRoom: React.FC = () => {
                 {/* CS Branch */}
                 {part2_cs_questions.length > 0 && (
                   <div className="space-y-4">
-                    <div className="flex items-center gap-2 rounded-xl bg-blue-50 px-4 py-2 border border-blue-100">
-                      <Cpu className="h-4 w-4 text-blue-600" />
-                      <h3 className="font-bold text-xs uppercase tracking-wider text-blue-900">
+                    <div className="flex items-center gap-2 rounded-xl bg-blue-50 dark:bg-blue-950/40 px-4 py-2 border border-blue-100 dark:border-blue-500/30">
+                      <Cpu className="h-4 w-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                      <h3 className="font-bold text-xs uppercase tracking-wider text-blue-900 dark:text-blue-200">
                         Mục B. Chuyên đề Khoa học Máy tính (CS) ({part2_cs_questions.length} câu)
                       </h3>
                     </div>
@@ -1504,7 +1522,7 @@ export const ExamRoom: React.FC = () => {
                         key={q.id}
                         id={`question-${q.id}`}
                         className={`transition-all duration-300 ${
-                          highlightedQuestionId === q.id ? 'ring-4 ring-amber-400 rounded-3xl animate-pulse' : ''
+                          highlightedQuestionId === q.id ? 'ring-4 ring-amber-400 rounded-3xl animate-pulse motion-reduce:animate-none' : ''
                         }`}
                       >
                         <QuestionCardPart2
@@ -1525,6 +1543,7 @@ export const ExamRoom: React.FC = () => {
                           fontSize={fontSize}
                           allowRunCode={payload.data.exam.allow_run_code ?? true}
                           showAnswerKey={showAnswerKey}
+                          matrixRules={payload.data.exam.part2_matrix_rules}
                         />
                       </div>
                     ))}
@@ -1534,9 +1553,9 @@ export const ExamRoom: React.FC = () => {
                 {/* ICT Branch */}
                 {part2_ict_questions.length > 0 && (
                   <div className="space-y-4">
-                    <div className="flex items-center gap-2 rounded-xl bg-purple-50 px-4 py-2 border border-purple-100">
-                      <Globe className="h-4 w-4 text-purple-600" />
-                      <h3 className="font-bold text-xs uppercase tracking-wider text-purple-900">
+                    <div className="flex items-center gap-2 rounded-xl bg-purple-50 dark:bg-purple-950/40 px-4 py-2 border border-purple-100 dark:border-purple-500/30">
+                      <Globe className="h-4 w-4 text-purple-600 dark:text-purple-400" aria-hidden="true" />
+                      <h3 className="font-bold text-xs uppercase tracking-wider text-purple-900 dark:text-purple-200">
                         Mục C. Chuyên đề Tin học Ứng dụng (ICT) ({part2_ict_questions.length} câu)
                       </h3>
                     </div>
@@ -1546,7 +1565,7 @@ export const ExamRoom: React.FC = () => {
                         key={q.id}
                         id={`question-${q.id}`}
                         className={`transition-all duration-300 ${
-                          highlightedQuestionId === q.id ? 'ring-4 ring-amber-400 rounded-3xl animate-pulse' : ''
+                          highlightedQuestionId === q.id ? 'ring-4 ring-amber-400 rounded-3xl animate-pulse motion-reduce:animate-none' : ''
                         }`}
                       >
                         <QuestionCardPart2
@@ -1567,6 +1586,7 @@ export const ExamRoom: React.FC = () => {
                           fontSize={fontSize}
                           allowRunCode={payload.data.exam.allow_run_code ?? true}
                           showAnswerKey={showAnswerKey}
+                          matrixRules={payload.data.exam.part2_matrix_rules}
                         />
                       </div>
                     ))}
@@ -1575,51 +1595,51 @@ export const ExamRoom: React.FC = () => {
               </div>
             ) : (
               <div className="space-y-4 pt-2">
-                <div className="flex items-center gap-2 rounded-xl bg-indigo-50 px-4 py-2 border border-indigo-100">
-                  <Sparkles className="h-4 w-4 text-indigo-600" />
-                  <h3 className="font-bold text-xs uppercase tracking-wider text-indigo-900">
+                <div className="flex items-center gap-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 px-4 py-2 border border-indigo-100 dark:border-indigo-500/30">
+                  <Sparkles className="h-4 w-4 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+                  <h3 className="font-bold text-xs uppercase tracking-wider text-indigo-900 dark:text-indigo-200">
                     Mục B. Phần Riêng Phân Hóa Chuyên Đề (CS hoặc ICT)
                   </h3>
                 </div>
 
                 {selectedBranch === 'NONE' ? (
-                  <div className="rounded-3xl border-2 border-dashed border-indigo-300 bg-indigo-50/50 p-8 text-center space-y-4 shadow-inner">
+                  <div className="rounded-3xl border-2 border-dashed border-indigo-300 dark:border-indigo-500/40 bg-indigo-50/50 dark:bg-indigo-950/25 p-8 text-center space-y-4 shadow-inner">
                     <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-600 text-white shadow-lg">
-                      <Layers className="h-7 w-7" />
+                      <Layers className="h-7 w-7" aria-hidden="true" />
                     </div>
                     <div>
-                      <h3 className="text-lg font-bold text-slate-900">
+                      <h3 className="text-lg font-bold text-slate-900 dark:text-white">
                         Vui lòng Chọn Phân nhánh Chuyên đề Mục B
                       </h3>
-                      <p className="text-xs text-slate-600 mt-1 max-w-md mx-auto">
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 max-w-md mx-auto">
                         Thí sinh chọn 1 trong 2 nhánh: <strong>Khoa học máy tính (CS)</strong> hoặc <strong>Tin học ứng dụng (ICT)</strong>.
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => setShowBranchModal(true)}
-                      className="rounded-xl bg-indigo-600 px-6 py-3 text-xs font-bold text-white shadow-lg shadow-indigo-600/30 hover:bg-indigo-500 transition-all"
+                      className="rounded-xl bg-indigo-600 px-6 py-3 text-xs font-bold text-white shadow-lg shadow-indigo-600/30 hover:bg-indigo-500 transition-all cursor-pointer"
                     >
                       Chọn Nhánh Chuyên Đề Ngay
                     </button>
                   </div>
                 ) : (
                   <div className="space-y-6">
-                    <div className="flex items-center justify-between rounded-2xl bg-indigo-50 border border-indigo-200 p-4 shadow-sm">
+                    <div className="flex items-center justify-between rounded-2xl bg-indigo-50 dark:bg-indigo-950/35 border border-indigo-200 dark:border-indigo-500/30 p-4 shadow-sm">
                       <div className="flex items-center gap-3">
                         {selectedBranch === 'CS' ? (
-                          <Cpu className="h-6 w-6 text-indigo-600" />
+                          <Cpu className="h-6 w-6 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
                         ) : (
-                          <Globe className="h-6 w-6 text-indigo-600" />
+                          <Globe className="h-6 w-6 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
                         )}
                         <div>
-                          <span className="text-xs font-bold text-indigo-950 uppercase">
+                          <span className="text-xs font-bold text-indigo-950 dark:text-indigo-200 uppercase">
                             Bạn đang làm nhánh:{' '}
                             {selectedBranch === 'CS'
                               ? 'Khoa học Máy tính (CS - Cấu trúc dữ liệu & Thuật toán)'
                               : 'Tin học Ứng dụng (ICT - CSDL SQL, Mạng & Bảo mật Web)'}
                           </span>
-                          <p className="text-[11px] text-indigo-700 font-medium">
+                          <p className="text-[11px] text-indigo-700 dark:text-indigo-300 font-medium">
                             {isPreview
                               ? 'Ở chế độ xem trước, Thầy/Cô có thể tự do chuyển đổi giữa 2 nhánh CS và ICT ở thanh công cụ phía trên.'
                               : 'Lựa chọn đã được khóa cứng (Hard-lock) đảm bảo tính toàn vẹn của đề thi.'}
@@ -1633,7 +1653,7 @@ export const ExamRoom: React.FC = () => {
                         key={q.id}
                         id={`question-${q.id}`}
                         className={`transition-all duration-300 ${
-                          highlightedQuestionId === q.id ? 'ring-4 ring-amber-400 rounded-3xl animate-pulse' : ''
+                          highlightedQuestionId === q.id ? 'ring-4 ring-amber-400 rounded-3xl animate-pulse motion-reduce:animate-none' : ''
                         }`}
                       >
                         <QuestionCardPart2
@@ -1654,6 +1674,7 @@ export const ExamRoom: React.FC = () => {
                           fontSize={fontSize}
                           allowRunCode={payload.data.exam.allow_run_code ?? true}
                           showAnswerKey={showAnswerKey}
+                          matrixRules={payload.data.exam.part2_matrix_rules}
                         />
                       </div>
                     ))}
@@ -1682,7 +1703,7 @@ export const ExamRoom: React.FC = () => {
         {showMobilePalette && (
           <div className="fixed inset-0 z-50 lg:hidden">
             <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setShowMobilePalette(false)} />
-            <div className="absolute bottom-0 left-0 right-0 max-h-[75vh] overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl animate-in slide-in-from-bottom">
+            <div className="absolute bottom-0 left-0 right-0 max-h-[75vh] overflow-y-auto rounded-t-3xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 p-5 shadow-2xl animate-in slide-in-from-bottom">
               {renderPaletteContent()}
             </div>
           </div>
@@ -1708,8 +1729,9 @@ export const ExamRoom: React.FC = () => {
                 <Cpu className="h-6 w-6" />
               </div>
               <h3 className="text-xl font-extrabold text-white">CHỌN PHÂN NHÁNH PHẦN II</h3>
-              <p className="text-xs text-amber-400 font-semibold">
-                ⚠️ Lưu ý: Khi đã bấm xác nhận, hệ thống sẽ KHÓA CỨNG phân nhánh này cho cả bài thi!
+              <p className="text-xs text-amber-400 font-semibold inline-flex items-center justify-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Lưu ý: Khi đã bấm xác nhận, hệ thống sẽ KHÓA CỨNG phân nhánh này cho cả bài thi!</span>
               </p>
             </div>
 

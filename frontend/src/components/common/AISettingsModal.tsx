@@ -23,6 +23,8 @@ import {
 
 import { SCHOOL_NAME } from '../../config/constants';
 import { aiApi } from '../../services/api';
+import { toast } from 'sonner';
+import { ConfirmModal } from './ConfirmModal';
 
 export interface AISettings {
   provider: 'gemini' | 'openai';
@@ -174,6 +176,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ isOpen, onClos
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [saveSuccess, setSaveSuccess] = useState<boolean>(false);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string>('');
+  const [confirmBulkGrant, setConfirmBulkGrant] = useState<boolean | null>(null);
 
   const fetchAISettings = async () => {
     setIsLoading(true);
@@ -357,30 +360,27 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ isOpen, onClos
       setTeachersList((prev) =>
         prev.map((t) => (t.id === teacherId ? { ...t, isUpdating: false } : t))
       );
-      alert('Không thể cập nhật quyền cho giáo viên này.');
+      toast.error('Không thể cập nhật quyền cho giáo viên này.');
     }
   };
 
-  const handleBulkGrant = async (grantAll: boolean) => {
-    if (
-      !window.confirm(
-        grantAll
-          ? 'Bạn có chắc chắn muốn CẤP QUYỀN sử dụng API của bạn cho TẤT CẢ giáo viên?'
-          : 'Bạn có chắc chắn muốn THU HỒI QUYỀN sử dụng API của tất cả giáo viên?'
-      )
-    ) {
-      return;
-    }
+  const handleBulkGrant = (grantAll: boolean) => {
+    setConfirmBulkGrant(grantAll);
+  };
 
+  const executeBulkGrant = async () => {
+    if (confirmBulkGrant === null) return;
+    const grantAll = confirmBulkGrant;
+    setConfirmBulkGrant(null);
     setIsBulkUpdating(true);
     try {
       const res = await aiApi.grantAllTeachersAccess(grantAll);
       setTeachersList((prev) => prev.map((t) => ({ ...t, is_granted: grantAll })));
-      setActionSuccessMsg(res.message || '✓ Đã cập nhật quyền thành công!');
+      setActionSuccessMsg(res.message || 'Đã cập nhật quyền thành công!');
       setTimeout(() => setActionSuccessMsg(''), 3500);
     } catch (err: any) {
       console.error('Bulk grant error:', err);
-      alert('Lỗi cập nhật hàng loạt.');
+      toast.error('Lỗi cập nhật hàng loạt.');
     } finally {
       setIsBulkUpdating(false);
     }
@@ -606,7 +606,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ isOpen, onClos
                         setSettings({ ...settings, useSharedAdminApi: true });
                         setTestResult(null);
                       } else {
-                        alert('Bạn chưa được Super Admin (Thầy Công) cấp quyền sử dụng API dùng chung. Vui lòng liên hệ Admin hoặc sử dụng API Key cá nhân của bạn.');
+                        toast.warning('Bạn chưa được Super Admin cấp quyền sử dụng API dùng chung. Vui lòng liên hệ Admin hoặc sử dụng API Key cá nhân của bạn.');
                       }
                     }}
                     className={`p-3 rounded-xl border text-left transition-all relative flex flex-col justify-between ${
@@ -617,7 +617,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ isOpen, onClos
                   >
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <span className="text-base">🛡️</span>
+                        <ShieldCheck className="w-5 h-5 text-emerald-400" aria-hidden="true" />
                         {sharedAdminInfo.is_granted_shared_access ? (
                           <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
                             ✓ Đã được cấp quyền
@@ -933,6 +933,21 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ isOpen, onClos
           </div>
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={confirmBulkGrant !== null}
+        title={confirmBulkGrant ? 'Cấp quyền API dùng chung hàng loạt' : 'Thu hồi quyền API dùng chung'}
+        message={
+          confirmBulkGrant
+            ? 'Bạn có chắc chắn muốn CẤP QUYỀN sử dụng API dùng chung cho TẤT CẢ giáo viên?'
+            : 'Bạn có chắc chắn muốn THU HỒI QUYỀN sử dụng API dùng chung của tất cả giáo viên?'
+        }
+        confirmText={confirmBulkGrant ? 'Cấp quyền tất cả' : 'Thu hồi tất cả'}
+        cancelText="Hủy"
+        isDestructive={confirmBulkGrant === false}
+        onConfirm={executeBulkGrant}
+        onCancel={() => setConfirmBulkGrant(null)}
+      />
     </div>
   );
 };

@@ -48,11 +48,36 @@ export interface User {
   role: UserRole;
   status: UserStatus;
   phone_number?: string;
+  province?: string;
   school: string;
   class_name?: string;
   student_id?: string;
   is_two_factor_enabled?: boolean;
   created_at: string;
+}
+
+export interface ProvinceItem {
+  code: string;
+  name: string;
+  short_name: string;
+  province_type: string;
+  merged_from: string[];
+  schools_count: number;
+}
+
+export interface SchoolItem {
+  id: number;
+  code: string;
+  moet_code: string;
+  name: string;
+  old_name: string;
+  school_type: 'CHUYEN' | 'THPT' | 'GDTX' | string;
+  school_type_display: string;
+  old_province: string;
+  district: string;
+  address: string;
+  province_code: string;
+  province_name: string;
 }
 
 export type AccessType = 'PUBLIC' | 'PROTECTED' | 'ASSIGNED';

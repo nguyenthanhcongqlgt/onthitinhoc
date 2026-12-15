@@ -24,6 +24,8 @@ import {
   ArrowRightCircle,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { toast } from 'sonner';
+import { ConfirmModal } from '../common/ConfirmModal';
 import { CodeEditor } from '../common/CodeEditor';
 import { SqlTablesExplorer } from '../playground/SqlTablesExplorer';
 import { SqlExecutedHistory, SqlExecutedEntry } from '../playground/SqlExecutedHistory';
@@ -312,7 +314,7 @@ export const PlaygroundModal: React.FC<PlaygroundModalProps> = ({
       await initSqlEngine(nextPreset);
       await refreshSqlSnapshot(nextPreset);
     } catch (e: any) {
-      alert(e.message);
+      toast.error(e.message || 'Không thể nạp cơ sở dữ liệu mẫu.');
     }
   };
 
@@ -326,13 +328,14 @@ export const PlaygroundModal: React.FC<PlaygroundModalProps> = ({
       setResult(null);
       await refreshSqlSnapshot(sqlPreset);
     } catch (e: any) {
-      alert(e.message);
+      toast.error(e.message || 'Không thể đặt lại cơ sở dữ liệu.');
     }
   };
 
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+
   const handleClearCode = () => {
     const isHtmlCss = activeLang === 'html-css';
-    const targetName = isHtmlCss ? (activeHtmlTab === 'css' ? 'Mã CSS' : 'Mã HTML') : 'Mã nguồn';
     const currentCode = isHtmlCss ? (activeHtmlTab === 'css' ? cssCode : code) : code;
 
     if (!currentCode.trim()) {
@@ -346,18 +349,22 @@ export const PlaygroundModal: React.FC<PlaygroundModalProps> = ({
       return;
     }
 
-    if (window.confirm(`Bạn có chắc chắn muốn xóa sạch ${targetName} đang soạn thảo không?`)) {
-      if (isHtmlCss) {
-        if (activeHtmlTab === 'css') {
-          setCssCode('');
-        } else {
-          setCode('');
-        }
+    setShowClearConfirm(true);
+  };
+
+  const executeClearCode = () => {
+    const isHtmlCss = activeLang === 'html-css';
+    if (isHtmlCss) {
+      if (activeHtmlTab === 'css') {
+        setCssCode('');
       } else {
         setCode('');
       }
-      setResult(null);
+    } else {
+      setCode('');
     }
+    setResult(null);
+    setShowClearConfirm(false);
   };
 
   const handleCopyCode = () => {
@@ -914,6 +921,17 @@ export const PlaygroundModal: React.FC<PlaygroundModalProps> = ({
           <span className="font-semibold text-slate-400">Hỗ trợ đầy đủ GDPT 2018: HTML, CSS, SQL, Python, C++</span>
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={showClearConfirm}
+        title="Xóa sạch mã nguồn"
+        message={`Bạn có chắc chắn muốn xóa sạch ${activeLang === 'html-css' ? (activeHtmlTab === 'css' ? 'Mã CSS' : 'Mã HTML') : 'Mã nguồn'} đang soạn thảo không?`}
+        confirmText="Xóa sạch"
+        cancelText="Giữ lại"
+        isDestructive
+        onConfirm={executeClearCode}
+        onCancel={() => setShowClearConfirm(false)}
+      />
     </div>
   );
 };

@@ -14,6 +14,7 @@ import { Terminal, Shield, Code2, Copy, Check, Columns, Maximize2, Play, Lock } 
 import { useAuth } from '../../context/AuthContext';
 import { formatCode } from '../../utils/codeFormatter';
 import { PlaygroundModal } from './PlaygroundModal';
+import { ConfirmModal } from '../common/ConfirmModal';
 
 interface CodeSnippet {
   language: string;
@@ -48,12 +49,11 @@ export const CodeViewer: React.FC<CodeViewerProps> = React.memo(({
   const [copied, setCopied] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<'tabs' | 'split'>(defaultViewMode);
   const [isPlaygroundOpen, setIsPlaygroundOpen] = useState<boolean>(false);
+  const [showLoginConfirm, setShowLoginConfirm] = useState<boolean>(false);
 
   const handleOpenPlayground = () => {
     if (!user) {
-      if (window.confirm('Tính năng thực hành và chạy thử mã nguồn chỉ dành riêng cho người dùng đã đăng nhập hệ thống.\n\nBạn có muốn chuyển đến trang Đăng nhập ngay bây giờ không?')) {
-        navigate('/login');
-      }
+      setShowLoginConfirm(true);
       return;
     }
     setIsPlaygroundOpen(true);
@@ -344,6 +344,16 @@ export const CodeViewer: React.FC<CodeViewerProps> = React.memo(({
         onClose={() => setIsPlaygroundOpen(false)}
         initialCode={extractedSnippets[activeTab]?.code || ''}
         initialLanguage={extractedSnippets[activeTab]?.language || language}
+      />
+
+      <ConfirmModal
+        isOpen={showLoginConfirm}
+        title="Yêu cầu đăng nhập"
+        message="Tính năng thực hành và chạy thử mã nguồn chỉ dành cho người dùng đã đăng nhập hệ thống. Bạn có muốn chuyển đến trang Đăng nhập ngay bây giờ không?"
+        confirmText="Đăng nhập ngay"
+        cancelText="Để sau"
+        onConfirm={() => navigate('/login')}
+        onCancel={() => setShowLoginConfirm(false)}
       />
     </div>
   );

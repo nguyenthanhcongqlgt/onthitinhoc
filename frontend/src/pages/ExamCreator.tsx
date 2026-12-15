@@ -45,6 +45,8 @@ import {
   X,
   Trophy,
   GraduationCap,
+  Columns,
+  ClipboardPaste,
 } from 'lucide-react';
 
 export const NINHBINH_HSG_TEMPLATE = `[DE_THI] ĐỀ THI CHỌN HỌC SINH GIỎI TỈNH NINH BÌNH - MÔN TIN HỌC
@@ -591,6 +593,7 @@ export const ExamCreator: React.FC = () => {
 
   // Mode: 'paste' (Raw text / copy-paste) | 'form' (Manual Add)
   const [inputMode, setInputMode] = useState<'paste' | 'form'>('paste');
+  const [workspaceLayout, setWorkspaceLayout] = useState<'split' | 'preview' | 'editor'>('split');
   const [rawText, setRawText] = useState<string>(AZOTA_SAMPLE_TEMPLATE);
 
   // Exam Type: 'HSG' (HSG THPT) | 'TN_THPT' (Thi Tốt Nghiệp THPT)
@@ -2052,6 +2055,53 @@ export const ExamCreator: React.FC = () => {
               </button>
             )}
 
+            {/* Workspace View Mode Switcher (helpful on 13-14" laptops) */}
+            <div
+              className="hidden lg:flex items-center rounded-xl border border-slate-700 bg-slate-950/90 p-0.5 text-[11px] font-semibold"
+              role="group"
+              aria-label="Chế độ hiển thị không gian làm việc"
+            >
+              <button
+                type="button"
+                onClick={() => setWorkspaceLayout('split')}
+                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                  workspaceLayout === 'split'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+                title="Chia đôi màn hình 50/50"
+              >
+                <Columns className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Chia đôi</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkspaceLayout('preview')}
+                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                  workspaceLayout === 'preview'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+                title="Chỉ hiển thị Bản xem trước toàn màn hình"
+              >
+                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Xem đề</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkspaceLayout('editor')}
+                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                  workspaceLayout === 'editor'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+                title="Chỉ hiển thị Khung soạn thảo toàn màn hình"
+              >
+                <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Soạn thảo</span>
+              </button>
+            </div>
+
             <ThemeToggle />
 
             <button
@@ -2089,7 +2139,15 @@ export const ExamCreator: React.FC = () => {
       {/* Main Workspace Layout (Full-Width 2 Independent Scrolling Columns) */}
       <div className="w-full px-3 sm:px-6 py-3 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 overflow-hidden min-h-0">
         {/* LEFT COLUMN: Live Visual Preview (6 cols on lg - Cuộn độc lập) */}
-        <div className="lg:col-span-6 xl:col-span-6 h-full flex flex-col overflow-hidden min-h-0 space-y-2.5">
+        <div
+          className={`${
+            workspaceLayout === 'editor'
+              ? 'hidden'
+              : workspaceLayout === 'preview'
+              ? 'lg:col-span-12'
+              : 'lg:col-span-6 xl:col-span-6'
+          } h-full flex flex-col overflow-hidden min-h-0 space-y-2.5`}
+        >
           {/* Live Preview Header Bar */}
           <div className="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-950 px-4 py-3 shadow-lg shrink-0">
             <div className="flex items-center gap-2">
@@ -2133,7 +2191,7 @@ export const ExamCreator: React.FC = () => {
                     <div className="flex items-center gap-2.5">
                       {validationSummary.error_count > 0 ? (
                         <div className="h-8 w-8 rounded-xl bg-red-600/30 border border-red-500/50 flex items-center justify-center text-red-400 shrink-0">
-                          <AlertTriangle className="h-4 w-4 animate-bounce" />
+                          <AlertTriangle className="h-4 w-4" aria-hidden="true" />
                         </div>
                       ) : validationSummary.warning_count > 0 ? (
                         <div className="h-8 w-8 rounded-xl bg-amber-600/30 border border-amber-500/50 flex items-center justify-center text-amber-400 shrink-0">
@@ -2195,7 +2253,13 @@ export const ExamCreator: React.FC = () => {
                               }`}
                               title={`${firstErr?.message} (Nhấn để chuyển đến câu này)`}
                             >
-                              <span>{isErr ? '🔴' : '🟡'} Câu {item.order_index}</span>
+                              <span className="inline-flex items-center gap-1.5">
+                                <span
+                                  className={`inline-block h-2 w-2 rounded-full ${isErr ? 'bg-red-400' : 'bg-amber-400'}`}
+                                  aria-hidden="true"
+                                />
+                                Câu {item.order_index}
+                              </span>
                               <span className="text-[10px] font-normal opacity-90 max-w-[130px] truncate hidden sm:inline">
                                 : {firstErr?.message}
                               </span>
@@ -3059,7 +3123,15 @@ export const ExamCreator: React.FC = () => {
         </div>
 
         {/* RIGHT COLUMN: Input & Editor (6 cols on lg - Cuộn độc lập) */}
-        <div className="lg:col-span-6 xl:col-span-6 h-full flex flex-col overflow-hidden min-h-0 space-y-2.5">
+        <div
+          className={`${
+            workspaceLayout === 'preview'
+              ? 'hidden'
+              : workspaceLayout === 'editor'
+              ? 'lg:col-span-12'
+              : 'lg:col-span-6 xl:col-span-6'
+          } h-full flex flex-col overflow-hidden min-h-0 space-y-2.5`}
+        >
           {/* Exam Metadata & Scoring Card */}
           <div className="rounded-2xl border border-slate-800 bg-slate-950 p-3 space-y-2.5 shadow-lg shrink-0">
             <div className="flex items-center justify-between">
@@ -3253,9 +3325,10 @@ export const ExamCreator: React.FC = () => {
                     <button
                       type="button"
                       onClick={handleDistributePart2Points}
-                      className="w-full py-1 rounded bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-[10px] font-bold transition-colors flex items-center justify-center gap-1"
+                      className="w-full py-1 rounded bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold transition-colors flex items-center justify-center gap-1 cursor-pointer"
                     >
-                      <span>⚡ Chia đều cho các câu Phần II</span>
+                      <Zap className="h-3 w-3" aria-hidden="true" />
+                      <span>Chia đều cho các câu Phần II</span>
                     </button>
                   </div>
                 </div>
@@ -3270,24 +3343,26 @@ export const ExamCreator: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => handleSwitchTab('paste')}
-                  className={`px-3.5 py-1.5 rounded-lg transition-all ${
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
                     inputMode === 'paste'
                       ? 'bg-blue-600 text-white font-bold shadow-md'
                       : 'bg-slate-900 text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  📋 Dán văn bản nhanh
+                  <ClipboardPaste className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Dán văn bản nhanh</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSwitchTab('form')}
-                  className={`px-3.5 py-1.5 rounded-lg transition-all ${
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
                     inputMode === 'form'
                       ? 'bg-blue-600 text-white font-bold shadow-md'
                       : 'bg-slate-900 text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  ➕ Thêm từng câu thủ công
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Thêm từng câu thủ công</span>
                 </button>
               </div>
 
@@ -3309,8 +3384,8 @@ export const ExamCreator: React.FC = () => {
                     className="text-[11px] font-bold text-white flex items-center gap-1.5 bg-blue-700 hover:bg-blue-600 border border-blue-400/50 px-3 py-1 rounded-lg transition-all shadow-md hover:shadow-blue-500/25 disabled:opacity-50 cursor-pointer"
                     title="Tải lên file Word (.docx) hoặc PDF (.pdf) để tự động trích xuất toàn bộ câu hỏi, đáp án và 100% HÌNH ẢNH bên trong"
                   >
-                    <Download className={`h-3.5 w-3.5 text-blue-200 ${isUploadingDocx ? 'animate-bounce' : ''}`} />
-                    <span>{isUploadingDocx ? 'Đang đọc file...' : '📥 Tải file Word / PDF'}</span>
+                    <Upload className={`h-3.5 w-3.5 text-blue-200 ${isUploadingDocx ? 'animate-pulse' : ''}`} aria-hidden="true" />
+                    <span>{isUploadingDocx ? 'Đang đọc file...' : 'Tải file Word / PDF'}</span>
                   </button>
 
                   {/* AI Auto Solve Button */}
@@ -3321,8 +3396,8 @@ export const ExamCreator: React.FC = () => {
                     className="text-[11px] font-bold text-white flex items-center gap-1.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:from-indigo-500 hover:to-pink-500 px-3 py-1 rounded-lg transition-all shadow-md hover:shadow-indigo-500/25 disabled:opacity-50 border border-indigo-400/30 ring-1 ring-white/20 cursor-pointer"
                     title="Tự động phân tích thuật toán, giải bài và chọn đáp án chính xác bằng AI (Gemini, ChatGPT, DeepSeek, Claude, Grok)"
                   >
-                    <Sparkles className={`h-3.5 w-3.5 text-yellow-300 ${isAISolving ? 'animate-spin' : 'animate-pulse'}`} />
-                    <span>{isAISolving ? 'AI Đang giải bài...' : '✨ AI Giải đề & Điền đáp án'}</span>
+                    <Sparkles className={`h-3.5 w-3.5 text-yellow-300 ${isAISolving ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    <span>{isAISolving ? 'AI Đang giải bài...' : 'AI Giải đề & Điền đáp án'}</span>
                   </button>
 
                   <input
@@ -3337,11 +3412,11 @@ export const ExamCreator: React.FC = () => {
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={isUploadingImage}
-                    className="text-[11px] font-bold text-amber-400 hover:text-amber-300 flex items-center gap-1 bg-amber-950/60 border border-amber-800/60 px-2.5 py-1 rounded-lg transition-all disabled:opacity-50"
+                    className="text-[11px] font-bold text-amber-400 hover:text-amber-300 flex items-center gap-1 bg-amber-950/60 border border-amber-800/60 px-2.5 py-1 rounded-lg transition-all disabled:opacity-50 cursor-pointer"
                     title="Chèn hoặc tải lên hình ảnh từ máy tính (hoặc nhấn Ctrl+V trực tiếp)"
                   >
-                    <ImageIcon className={`h-3 w-3 ${isUploadingImage ? 'animate-spin' : ''}`} />
-                    <span>{isUploadingImage ? 'Đang tải...' : '🖼️ Chèn ảnh'}</span>
+                    <ImageIcon className={`h-3 w-3 ${isUploadingImage ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    <span>{isUploadingImage ? 'Đang tải...' : 'Chèn ảnh'}</span>
                   </button>
 
                   <button

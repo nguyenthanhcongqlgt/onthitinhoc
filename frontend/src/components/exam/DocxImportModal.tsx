@@ -3,6 +3,7 @@ import { examsApi, foldersApi } from '../../services/api';
 import { ExamFolder } from '../../types';
 import { CodeViewer } from './CodeViewer';
 import { MathFormula } from './MathFormula';
+import { toast } from 'sonner';
 import {
   FileText,
   Upload,
@@ -74,7 +75,7 @@ export const DocxImportModal: React.FC<DocxImportModalProps> = ({
     try {
       await examsApi.downloadDocxTemplate();
     } catch (err) {
-      alert('Không thể tải file mẫu. Vui lòng thử lại sau.');
+      toast.error('Không thể tải file mẫu. Vui lòng thử lại sau.');
     }
   };
 
@@ -200,7 +201,7 @@ export const DocxImportModal: React.FC<DocxImportModalProps> = ({
 
     try {
       await examsApi.importDocx(formData);
-      alert('Nhập đề thi và tạo ngân hàng câu hỏi thành công!');
+      toast.success('Nhập đề thi và tạo ngân hàng câu hỏi thành công!');
       onSuccess();
       onClose();
     } catch (err: any) {

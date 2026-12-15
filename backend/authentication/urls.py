@@ -18,11 +18,14 @@ from .views import (
     TwoFactorDisableView,
     TwoFactorVerifyLoginView,
 )
+from .location_views import ProvinceListView, SchoolListView
 
 urlpatterns = [
     path('login/', CustomTokenObtainPairView.as_view(), name='token_obtain_pair'),
     path('token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
     path('register/', RegisterView.as_view(), name='register'),
+    path('provinces/', ProvinceListView.as_view(), name='province_list'),
+    path('schools/', SchoolListView.as_view(), name='school_list'),
     path('profile/', UserProfileView.as_view(), name='user_profile'),
     path('change-password/', ChangePasswordView.as_view(), name='change_password'),
     path('2fa/setup/', TwoFactorSetupView.as_view(), name='2fa_setup'),

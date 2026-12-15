@@ -3,6 +3,7 @@ import { ExamSitting } from '../../types';
 import { sittingsApi } from '../../services/api';
 import { X, BarChart3, RotateCcw, CheckCircle2, Clock, ShieldAlert, AlertTriangle } from 'lucide-react';
 import { formatDurationCompact, formatTimeShort, getSubmissionBadgeMeta } from '../../utils/examTimeUtils';
+import { toast } from 'sonner';
 
 interface SittingResultsModalProps {
   sitting: ExamSitting;
@@ -42,9 +43,9 @@ export const SittingResultsModal: React.FC<SittingResultsModalProps> = ({ sittin
     try {
       await sittingsApi.createBroadcast(sitting.id, broadcastMsg.trim());
       setBroadcastMsg('');
-      alert('Đã gửi thông báo thành công!');
+      toast.success('Đã gửi thông báo thành công!');
     } catch (err: any) {
-      alert(err.response?.data?.detail || 'Lỗi gửi thông báo');
+      toast.error(err.response?.data?.detail || 'Lỗi gửi thông báo');
     } finally {
       setIsBroadcasting(false);
     }

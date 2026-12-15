@@ -12,7 +12,7 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         fields = [
             'id', 'username', 'email', 'full_name', 'role', 'status',
-            'phone_number', 'school', 'class_name', 'student_id',
+            'phone_number', 'province', 'school', 'class_name', 'student_id',
             'is_two_factor_enabled',
             'created_at', 'updated_at'
         ]
@@ -67,7 +67,7 @@ class RegisterSerializer(serializers.ModelSerializer):
         model = User
         fields = [
             'username', 'email', 'password', 'confirm_password',
-            'full_name', 'role', 'phone_number', 'school', 'class_name', 'student_id'
+            'full_name', 'role', 'phone_number', 'province', 'school', 'class_name', 'student_id'
         ]
 
     def validate_role(self, value):
@@ -91,6 +91,7 @@ class RegisterSerializer(serializers.ModelSerializer):
             full_name=validated_data.get('full_name', ''),
             role=role,
             phone_number=validated_data.get('phone_number', ''),
+            province=validated_data.get('province', ''),
             school=validated_data.get('school', 'THPT Quất Lâm'),
             class_name=validated_data.get('class_name', ''),
             student_id=validated_data.get('student_id', '')

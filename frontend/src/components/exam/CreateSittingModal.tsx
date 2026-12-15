@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Save, Clock, Users, Shield, Copy, CheckCircle2, Search, FileText, Trash2 } from 'lucide-react';
 import { ExamInfo, ExamSitting } from '../../types';
 import { sittingsApi } from '../../services/api';
+import { ConfirmModal } from '../common/ConfirmModal';
 
 interface CreateSittingModalProps {
   isOpen: boolean;
@@ -29,6 +30,7 @@ export function CreateSittingModal({ isOpen, onClose, onCreated, availableExams,
   const [searchExamQuery, setSearchExamQuery] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -103,11 +105,13 @@ export function CreateSittingModal({ isOpen, onClose, onCreated, availableExams,
     }
   };
 
-  const handleDelete = async () => {
+  const handleDelete = () => {
     if (!sittingToEdit) return;
-    if (!window.confirm(`Thầy/Cô có chắc chắn muốn xóa Ca thi "${sittingToEdit.name}" không?\n\nLưu ý: Các đề thi liên kết vẫn được giữ nguyên an toàn trong Ngân hàng đề, chỉ xóa thiết lập phòng thi và phân bổ của ca này.`)) {
-      return;
-    }
+    setShowDeleteConfirm(true);
+  };
+
+  const executeDelete = async () => {
+    if (!sittingToEdit) return;
     try {
       setIsSubmitting(true);
       await sittingsApi.delete(sittingToEdit.id);
@@ -220,6 +224,17 @@ export function CreateSittingModal({ isOpen, onClose, onCreated, availableExams,
           </div>
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={showDeleteConfirm}
+        title="Xóa Ca Thi"
+        message={`Thầy/Cô có chắc chắn muốn xóa Ca thi "${sittingToEdit?.name || ''}" không? Các đề thi liên kết vẫn được giữ nguyên an toàn trong Ngân hàng đề.`}
+        confirmText="Xóa Ca Thi"
+        cancelText="Hủy"
+        isDestructive
+        onConfirm={executeDelete}
+        onCancel={() => setShowDeleteConfirm(false)}
+      />
     </div>
   );
 }

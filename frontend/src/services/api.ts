@@ -15,6 +15,8 @@ import {
   ClassRoom,
   ClassRoomDetail,
   RemindStudentsResponse,
+  ProvinceItem,
+  SchoolItem,
 } from '../types';
 
 const getApiBaseUrl = () => {
@@ -126,6 +128,26 @@ export const authApi = {
   },
   register: async (userData: any) => {
     const res = await apiClient.post('/auth/register/', userData);
+    return res.data;
+  },
+  getProvinces: async (search?: string): Promise<{ count: number; results: ProvinceItem[] }> => {
+    const res = await apiClient.get('/auth/provinces/', {
+      params: search ? { search } : undefined,
+    });
+    return res.data;
+  },
+  getSchools: async (params: {
+    province?: string;
+    search?: string;
+    school_type?: 'ALL' | 'THPT_ONLY' | 'CHUYEN' | 'THPT' | 'GDTX';
+    limit?: number;
+  }): Promise<{
+    province: Omit<ProvinceItem, 'schools_count'> | null;
+    count: number;
+    total: number;
+    results: SchoolItem[];
+  }> => {
+    const res = await apiClient.get('/auth/schools/', { params });
     return res.data;
   },
   getProfile: async (): Promise<User> => {

@@ -120,7 +120,7 @@ export const Login: React.FC = () => {
           WEB APP ÔN THI TRẮC NGHIỆM HSG - TỐT NGHIỆP MÔN TIN HỌC
         </h2>
         <p className="mt-1 text-sm font-semibold uppercase tracking-wider text-blue-400">
-          TRƯỜNG THPT QUẤT LÂM - NINH BÌNH
+          NỀN TẢNG THI TRẮC NGHIỆM TIN HỌC LIÊN TRƯỜNG
         </p>
       </div>
 
@@ -253,9 +253,10 @@ export const Login: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-300 transition-colors"
+                    aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
                   >
-                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    {showPassword ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
                   </button>
                 </div>
               </div>

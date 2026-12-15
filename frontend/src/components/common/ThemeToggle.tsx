@@ -20,7 +20,7 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
         role="switch"
         aria-checked={isDarkMode}
         onClick={toggleTheme}
-        className={`relative inline-flex h-7 w-14 shrink-0 cursor-pointer items-center rounded-full p-1 transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-offset-2 ${
+        className={`relative inline-flex h-7 w-14 shrink-0 cursor-pointer items-center rounded-full p-1 transition-colors duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${
           isDarkMode
             ? 'bg-slate-800 border border-slate-700 focus:ring-blue-500'
             : 'bg-teal-600 border border-teal-500 focus:ring-teal-400'
@@ -48,7 +48,7 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
       <button
         type="button"
         onClick={toggleTheme}
-        className={`flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all duration-200 border ${
+        className={`flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all duration-200 border cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
           isDarkMode
             ? 'bg-slate-800/90 border-slate-700/80 text-slate-200 hover:bg-slate-700/90 hover:text-white shadow-sm'
             : 'bg-emerald-50 border-teal-200/80 text-teal-900 hover:bg-emerald-100 hover:border-teal-300 shadow-sm'
@@ -82,7 +82,7 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
     <button
       type="button"
       onClick={toggleTheme}
-      className={`group relative flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all duration-200 border ${
+      className={`group relative flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all duration-200 border cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
         isDarkMode
           ? 'bg-slate-900/90 border-slate-700/80 text-slate-300 hover:bg-slate-800 hover:text-white shadow-sm'
           : 'bg-white border-teal-200/90 text-teal-800 hover:bg-teal-50 hover:border-teal-300 shadow-sm shadow-teal-900/5'

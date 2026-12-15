@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { ClassRoom, ClassRoomDetail, User } from '../../types';
 import { classApi } from '../../services/api';
 import { StudentExamTrackingModal } from '../exam/StudentExamTrackingModal';
+import { ConfirmModal } from '../common/ConfirmModal';
 import {
   X,
   Users,
@@ -35,6 +36,7 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [trackingStudent, setTrackingStudent] = useState<{ id: number; name: string } | null>(null);
+  const [confirmRemoveStudent, setConfirmRemoveStudent] = useState<User | null>(null);
 
   // Add Students Sub-modal / section
   const [showAddStudentModal, setShowAddStudentModal] = useState(false);
@@ -124,10 +126,13 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
     }
   };
 
-  const handleRemoveStudent = async (student: User) => {
-    if (!window.confirm(`Bạn có chắc muốn xóa học sinh "${student.full_name || student.username}" khỏi lớp này không?`)) {
-      return;
-    }
+  const handleRemoveStudent = (student: User) => {
+    setConfirmRemoveStudent(student);
+  };
+
+  const executeRemoveStudent = async () => {
+    if (!confirmRemoveStudent) return;
+    const student = confirmRemoveStudent;
     try {
       await classApi.removeStudent(classRoom.id, student.id);
       setSuccessMsg(`Đã xóa ${student.full_name || student.username} khỏi lớp.`);
@@ -136,6 +141,8 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
     } catch (err: any) {
       console.error(err);
       setErrorMsg('Không thể xóa học sinh khỏi lớp.');
+    } finally {
+      setConfirmRemoveStudent(null);
     }
   };
 
@@ -436,6 +443,17 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
           onClose={() => setTrackingStudent(null)}
         />
       )}
+
+      <ConfirmModal
+        isOpen={Boolean(confirmRemoveStudent)}
+        title="Xóa học sinh khỏi lớp"
+        message={`Bạn có chắc muốn xóa học sinh "${confirmRemoveStudent?.full_name || confirmRemoveStudent?.username || ''}" khỏi lớp này không?`}
+        confirmText="Xóa khỏi lớp"
+        cancelText="Hủy"
+        isDestructive
+        onConfirm={executeRemoveStudent}
+        onCancel={() => setConfirmRemoveStudent(null)}
+      />
     </div>
   );
 };

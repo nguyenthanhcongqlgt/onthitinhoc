@@ -32,6 +32,9 @@ import {
   Eye,
   Loader2,
   FileText,
+  Lightbulb,
+  MapPin,
+  Phone,
 } from 'lucide-react';
 
 export const Home: React.FC = () => {
@@ -467,8 +470,9 @@ export const Home: React.FC = () => {
               </p>
             )}
 
-            <p className="text-[11px] text-slate-400 mt-2 text-center">
-              💡 Thí sinh có thể nhập trực tiếp mã phòng do giáo viên cấp để vào thẳng ca thi.
+            <p className="text-[11px] text-slate-400 mt-2 text-center inline-flex items-center justify-center gap-1.5 w-full">
+              <Lightbulb className="h-3.5 w-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+              <span>Thí sinh có thể nhập trực tiếp mã phòng do giáo viên cấp để vào thẳng ca thi.</span>
             </p>
           </div>
 
@@ -927,9 +931,15 @@ export const Home: React.FC = () => {
               <p className="text-xs text-slate-400 max-w-md leading-relaxed">
                 Nền tảng hỗ trợ đổi mới phương pháp kiểm tra đánh giá, bồi dưỡng học sinh giỏi và ôn luyện kỳ thi Tốt nghiệp THPT theo Chương trình Giáo dục phổ thông 2018.
               </p>
-              <div className="text-xs text-slate-300 space-y-1">
-                <p>📍 <strong>Địa chỉ:</strong> Trường THPT Quất Lâm - Ninh Bình</p>
-                <p>📞 <strong>Hỗ trợ kỹ thuật:</strong> Thầy Công (Zalo: 0988999303)</p>
+              <div className="text-xs text-slate-300 space-y-1.5">
+                <p className="flex items-center gap-1.5">
+                  <MapPin className="h-3.5 w-3.5 text-blue-400 shrink-0" aria-hidden="true" />
+                  <span><strong>Đơn vị vận hành:</strong> Trường THPT Quất Lâm - Ninh Bình (Hỗ trợ nhiều trường)</span>
+                </p>
+                <p className="flex items-center gap-1.5">
+                  <Phone className="h-3.5 w-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+                  <span><strong>Hỗ trợ kỹ thuật:</strong> Thầy Công (Zalo: 0988999303)</span>
+                </p>
               </div>
             </div>
 

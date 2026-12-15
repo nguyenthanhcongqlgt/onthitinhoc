@@ -1,9 +1,9 @@
 export const SCHOOL_NAME = 'THPT Quất Lâm';
-export const PROVINCE = 'Nam Định';
-export const SYSTEM_NAME = 'Hệ thống Khảo thí Trực tuyến';
-export const ACADEMIC_YEAR = '2024-2025';
+export const PROVINCE = 'Ninh Bình';
+export const SYSTEM_NAME = 'Hệ thống Khảo thí & Ôn luyện Tin học Liên trường';
+export const ACADEMIC_YEAR = '2025-2026';
 export const SUPPORT_EMAIL = 'support@quatlam.edu.vn';
-export const SUPPORT_PHONE = '024 1234 5678';
+export const SUPPORT_PHONE = '0988 999 303';
 
 export const SYSTEM_CONFIG = {
   SCHOOL_NAME,
