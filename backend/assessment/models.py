@@ -46,6 +46,7 @@ class ExamSession(models.Model):
         verbose_name='Trạng thái phiên thi'
     )
     start_time = models.DateTimeField(auto_now_add=True, verbose_name='Thời gian bắt đầu')
+    last_activity_at = models.DateTimeField(null=True, blank=True, verbose_name='Hoạt động gần nhất')
     submit_time = models.DateTimeField(null=True, blank=True, verbose_name='Thời gian nộp bài')
     submission_type = models.CharField(
         max_length=20,
@@ -85,6 +86,7 @@ class ExamSession(models.Model):
         indexes = [
             models.Index(fields=['student', 'exam', 'status']),
             models.Index(fields=['exam', 'status']),
+            models.Index(fields=['status', 'last_activity_at']),
         ]
 
     def get_resolved_submission_type(self):

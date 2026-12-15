@@ -7,6 +7,7 @@ import {
   ExamSessionDetail,
   SystemStats,
   LiveProctorData,
+  LiveActiveSessionsData,
   ExamAnalyticsData,
   HsgReportData,
   StudentAnalyticsData,
@@ -442,6 +443,10 @@ export const assessmentApi = {
   },
   getLiveProctor: async (examId: number): Promise<LiveProctorData> => {
     const res = await apiClient.get(`/assessment/exams/${examId}/live-proctor/`);
+    return res.data;
+  },
+  getLiveActiveSessions: async (params?: { exam_id?: number; scope?: 'all' | 'mine' }): Promise<LiveActiveSessionsData> => {
+    const res = await apiClient.get('/assessment/live-active-sessions/', { params });
     return res.data;
   },
   controlSession: async (sessionId: number, action: 'unlock' | 'add_extra_time' | 'force_submit', extraData?: any) => {

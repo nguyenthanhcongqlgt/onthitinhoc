@@ -470,6 +470,51 @@ export interface LiveProctorData {
   candidates: ProctorCandidate[];
 }
 
+export interface LiveActiveExamSummary {
+  exam_id: number;
+  exam_title: string;
+  exam_type: 'HSG' | 'TN_THPT' | string;
+  duration_minutes: number;
+  active_count: number;
+}
+
+export interface LiveActiveSessionItem {
+  session_id: number;
+  student_id: number;
+  username: string;
+  full_name: string;
+  class_name: string;
+  school_id: string;
+  exam_id: number;
+  exam_title: string;
+  exam_type: 'HSG' | 'TN_THPT' | string;
+  duration_minutes: number;
+  allowed_minutes: number;
+  extra_time_minutes: number;
+  selected_branch: string;
+  start_time: string;
+  last_activity_at?: string | null;
+  seconds_since_activity?: number | null;
+  elapsed_seconds?: number | null;
+  remaining_seconds: number;
+  connection_state: 'ONLINE' | 'IDLE' | 'OVERTIME';
+  answered_count: number;
+  total_questions: number;
+  progress_percentage: number;
+  violation_count: number;
+  max_violations: number;
+}
+
+export interface LiveActiveSessionsData {
+  server_now: string;
+  total_active_students: number;
+  total_active_sessions: number;
+  active_exams_count: number;
+  stale_hidden_count: number;
+  exams_summary: LiveActiveExamSummary[];
+  sessions: LiveActiveSessionItem[];
+}
+
 export interface QuestionAnalyticsItem {
   question_id: number;
   part_type: PartType;

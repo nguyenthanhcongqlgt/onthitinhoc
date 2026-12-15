@@ -133,11 +133,16 @@ class StartExamSessionView(APIView):
                 student=student,
                 exam=exam,
                 selected_branch=ExamSession.BranchSelected.BOTH if exam.branch_mode == Exam.BranchMode.BOTH else ExamSession.BranchSelected.NONE,
-                status=ExamSession.Status.IN_PROGRESS
+                status=ExamSession.Status.IN_PROGRESS,
+                last_activity_at=timezone.now(),
             )
-        elif exam.branch_mode == Exam.BranchMode.BOTH and session.selected_branch != ExamSession.BranchSelected.BOTH:
-            session.selected_branch = ExamSession.BranchSelected.BOTH
-            session.save()
+        else:
+            update_fields = ['last_activity_at']
+            session.last_activity_at = timezone.now()
+            if exam.branch_mode == Exam.BranchMode.BOTH and session.selected_branch != ExamSession.BranchSelected.BOTH:
+                session.selected_branch = ExamSession.BranchSelected.BOTH
+                update_fields.append('selected_branch')
+            session.save(update_fields=update_fields)
 
         # Prepare secure zero-trust payload
         payload = ExamSecurityService.prepare_exam_payload_for_student(
@@ -189,7 +194,8 @@ class SelectBranchView(APIView):
             )
 
         session.selected_branch = branch
-        session.save()
+        session.last_activity_at = timezone.now()
+        session.save(update_fields=['selected_branch', 'last_activity_at'])
         return Response({
             "message": f"Đã khóa lựa chọn nhánh {session.get_selected_branch_display()} thành công.",
             "selected_branch": session.selected_branch
@@ -209,6 +215,7 @@ class LogViolationView(APIView):
         details = request.data.get('details', '')
 
         session.violation_count += 1
+        session.last_activity_at = timezone.now()
         v_num = session.violation_count
 
         # Save violation log
@@ -421,6 +428,111 @@ class RegradeExamSessionsView(APIView):
         })
 
 
+def _build_exam_question_meta(exam_ids):
+    """Build per-exam question id sets and counts in a single DB query."""
+    meta_by_exam = {
+        eid: {
+            'p1_q_ids': set(),
+            'p2_common_ids': set(),
+            'p2_cs_ids': set(),
+            'p2_ict_ids': set(),
+            'p2_all_ids': set(),
+            'p1_count': 0,
+            'p2_common_count': 0,
+            'p2_cs_count': 0,
+            'p2_ict_count': 0,
+        }
+        for eid in exam_ids
+    }
+    if not exam_ids:
+        return meta_by_exam
+
+    rows = Question.objects.filter(exam_id__in=exam_ids).values('id', 'exam_id', 'part_type', 'branch')
+    for q in rows:
+        m = meta_by_exam.get(q['exam_id'])
+        if not m:
+            continue
+        qid = q['id']
+        if q['part_type'] == Question.PartType.PART_I:
+            m['p1_q_ids'].add(qid)
+        elif q['part_type'] == Question.PartType.PART_II:
+            m['p2_all_ids'].add(qid)
+            if q['branch'] == Question.Branch.COMMON:
+                m['p2_common_ids'].add(qid)
+            elif q['branch'] == Question.Branch.CS:
+                m['p2_cs_ids'].add(qid)
+            elif q['branch'] == Question.Branch.ICT:
+                m['p2_ict_ids'].add(qid)
+
+    for m in meta_by_exam.values():
+        m['p1_count'] = len(m['p1_q_ids'])
+        m['p2_common_count'] = len(m['p2_common_ids'])
+        m['p2_cs_count'] = len(m['p2_cs_ids'])
+        m['p2_ict_count'] = len(m['p2_ict_ids'])
+    return meta_by_exam
+
+
+def _compute_session_progress(session, exam_meta):
+    """Compute (answered_total, student_total_questions, progress_pct) for a session."""
+    p1_q_ids = exam_meta['p1_q_ids']
+    p2_all_ids = exam_meta['p2_all_ids']
+    p2_cs_ids = exam_meta['p2_cs_ids']
+    p2_ict_ids = exam_meta['p2_ict_ids']
+    p1_count = exam_meta['p1_count']
+    p2_common_count = exam_meta['p2_common_count']
+    p2_cs_count = exam_meta['p2_cs_count']
+    p2_ict_count = exam_meta['p2_ict_count']
+
+    answered_p2_q_ids = set()
+    if session.status in [ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]:
+        answered_p1_cnt = 0
+        for ans in session.answers.all():
+            if ans.question_id in p1_q_ids and (ans.selected_option_id is not None or bool(ans.selected_option_label)):
+                answered_p1_cnt += 1
+            elif ans.question_id in p2_all_ids and isinstance(ans.part2_answers, dict) and len(ans.part2_answers) > 0:
+                answered_p2_q_ids.add(ans.question_id)
+        answered_total = answered_p1_cnt + len(answered_p2_q_ids)
+    else:
+        draft = session.draft_answers or {}
+        p1_dict = draft.get('part1') if isinstance(draft.get('part1'), dict) else {}
+        p2_dict = draft.get('part2') if isinstance(draft.get('part2'), dict) else {}
+        answered_p1_cnt = 0
+        for k, v in p1_dict.items():
+            try:
+                qid = int(k)
+            except (TypeError, ValueError):
+                continue
+            if qid in p1_q_ids and v is not None and v != '':
+                answered_p1_cnt += 1
+        for k, v in p2_dict.items():
+            try:
+                qid = int(k)
+            except (TypeError, ValueError):
+                continue
+            if qid in p2_all_ids and isinstance(v, dict) and len(v) > 0:
+                answered_p2_q_ids.add(qid)
+        answered_total = answered_p1_cnt + len(answered_p2_q_ids)
+
+    has_cs_ans = bool(answered_p2_q_ids & p2_cs_ids)
+    has_ict_ans = bool(answered_p2_q_ids & p2_ict_ids)
+    if session.selected_branch == ExamSession.BranchSelected.CS and not has_ict_ans:
+        student_total_questions = p1_count + p2_common_count + p2_cs_count
+    elif session.selected_branch == ExamSession.BranchSelected.ICT and not has_cs_ans:
+        student_total_questions = p1_count + p2_common_count + p2_ict_count
+    elif (has_cs_ans and has_ict_ans) or (session.selected_branch == ExamSession.BranchSelected.BOTH and p2_cs_count > 0 and p2_ict_count > 0):
+        student_total_questions = p1_count + p2_common_count + p2_cs_count + p2_ict_count
+    else:
+        student_total_questions = p1_count + p2_common_count + max(p2_cs_count, p2_ict_count)
+
+    if student_total_questions < answered_total:
+        student_total_questions = answered_total
+
+    progress_pct = round((answered_total / student_total_questions * 100), 1) if student_total_questions > 0 else 0
+    if progress_pct > 100:
+        progress_pct = 100
+    return answered_total, student_total_questions, progress_pct
+
+
 class LiveProctorView(APIView):
     """
     Real-time Proctoring API for Teacher/Super Admin.
@@ -435,71 +547,14 @@ class LiveProctorView(APIView):
         exam = get_object_or_404(Exam, id=exam_id)
         sessions = ExamSession.objects.filter(exam=exam).select_related('student').prefetch_related('answers').order_by('-start_time')
 
-        all_questions = list(exam.questions.values('id', 'part_type', 'branch'))
-        p1_q_ids = {q['id'] for q in all_questions if q['part_type'] == Question.PartType.PART_I}
-        p2_common_ids = {q['id'] for q in all_questions if q['part_type'] == Question.PartType.PART_II and q['branch'] == Question.Branch.COMMON}
-        p2_cs_ids = {q['id'] for q in all_questions if q['part_type'] == Question.PartType.PART_II and q['branch'] == Question.Branch.CS}
-        p2_ict_ids = {q['id'] for q in all_questions if q['part_type'] == Question.PartType.PART_II and q['branch'] == Question.Branch.ICT}
-        p2_all_ids = p2_common_ids | p2_cs_ids | p2_ict_ids
-
-        p1_count = len(p1_q_ids)
-        p2_common_count = len(p2_common_ids)
-        p2_cs_count = len(p2_cs_ids)
-        p2_ict_count = len(p2_ict_ids)
+        exam_meta = _build_exam_question_meta([exam.id])[exam.id]
 
         now = timezone.now()
         base_duration = getattr(exam, 'duration_minutes', 50) or 50
         candidates = []
 
         for s in sessions:
-            answered_p2_q_ids = set()
-            if s.status in [ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]:
-                answered_p1_cnt = 0
-                for ans in s.answers.all():
-                    if ans.question_id in p1_q_ids and (ans.selected_option_id is not None or bool(ans.selected_option_label)):
-                        answered_p1_cnt += 1
-                    elif ans.question_id in p2_all_ids and isinstance(ans.part2_answers, dict) and len(ans.part2_answers) > 0:
-                        answered_p2_q_ids.add(ans.question_id)
-                answered_total = answered_p1_cnt + len(answered_p2_q_ids)
-            else:
-                draft = s.draft_answers or {}
-                p1_dict = draft.get('part1') if isinstance(draft.get('part1'), dict) else {}
-                p2_dict = draft.get('part2') if isinstance(draft.get('part2'), dict) else {}
-                answered_p1_cnt = 0
-                for k, v in p1_dict.items():
-                    try:
-                        qid = int(k)
-                    except (TypeError, ValueError):
-                        continue
-                    if qid in p1_q_ids and v is not None and v != '':
-                        answered_p1_cnt += 1
-                for k, v in p2_dict.items():
-                    try:
-                        qid = int(k)
-                    except (TypeError, ValueError):
-                        continue
-                    if qid in p2_all_ids and isinstance(v, dict) and len(v) > 0:
-                        answered_p2_q_ids.add(qid)
-                answered_total = answered_p1_cnt + len(answered_p2_q_ids)
-
-            # Tính đúng mẫu số tổng số câu theo nhánh học sinh thực tế làm (khắc phục lỗi 35/33)
-            has_cs_ans = bool(answered_p2_q_ids & p2_cs_ids)
-            has_ict_ans = bool(answered_p2_q_ids & p2_ict_ids)
-            if s.selected_branch == ExamSession.BranchSelected.CS and not has_ict_ans:
-                student_total_questions = p1_count + p2_common_count + p2_cs_count
-            elif s.selected_branch == ExamSession.BranchSelected.ICT and not has_cs_ans:
-                student_total_questions = p1_count + p2_common_count + p2_ict_count
-            elif (has_cs_ans and has_ict_ans) or (s.selected_branch == ExamSession.BranchSelected.BOTH and p2_cs_count > 0 and p2_ict_count > 0):
-                student_total_questions = p1_count + p2_common_count + p2_cs_count + p2_ict_count
-            else:
-                student_total_questions = p1_count + p2_common_count + max(p2_cs_count, p2_ict_count)
-
-            if student_total_questions < answered_total:
-                student_total_questions = answered_total
-
-            progress_pct = round((answered_total / student_total_questions * 100), 1) if student_total_questions > 0 else 0
-            if progress_pct > 100:
-                progress_pct = 100
+            answered_total, student_total_questions, progress_pct = _compute_session_progress(s, exam_meta)
 
             allowed_minutes = base_duration + (s.extra_time_minutes or 0)
             elapsed_seconds = s.get_duration_spent_seconds(now=now)
@@ -551,6 +606,143 @@ class LiveProctorView(APIView):
         })
 
 
+class LiveActiveSessionsView(APIView):
+    """
+    Lightweight cross-exam dashboard endpoint for Teacher/Admin homepage.
+    Returns all currently active (IN_PROGRESS, unlocked) student exam sessions
+    along with a per-exam summary count.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    STALE_OVERTIME_GRACE_SECONDS = 1800  # 30 minutes past deadline with no heartbeat
+    ONLINE_HEARTBEAT_SECONDS = 45       # AutoSave runs every 15s
+
+    def get(self, request):
+        user = request.user
+        if not (user.role in [User.Role.ADMIN, User.Role.TEACHER] or user.is_superuser):
+            return Response(
+                {"detail": "Chỉ có Giáo viên hoặc Admin mới có quyền xem giám sát trực tiếp."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        from django.db.models import Q
+        qs = ExamSession.objects.filter(
+            status=ExamSession.Status.IN_PROGRESS,
+            is_locked=False,
+        ).select_related('student', 'exam').order_by('-start_time')
+
+        scope = request.query_params.get('scope', 'all').lower()
+        if scope == 'mine':
+            qs = qs.filter(exam__creator=user)
+        elif user.role == User.Role.TEACHER and not user.is_superuser:
+            qs = qs.filter(
+                Q(exam__creator=user)
+                | Q(exam__shared_teachers=user)
+                | Q(exam__is_shared_with_all_teachers=True)
+                | Q(exam__sittings__creator=user)
+            ).distinct()
+
+        exam_id_param = request.query_params.get('exam_id')
+        if exam_id_param:
+            try:
+                qs = qs.filter(exam_id=int(exam_id_param))
+            except (TypeError, ValueError):
+                return Response({"detail": "exam_id không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
+
+        sessions = list(qs)
+        exam_ids = list({s.exam_id for s in sessions})
+        exam_meta_map = _build_exam_question_meta(exam_ids)
+
+        now = timezone.now()
+        active_sessions = []
+        exams_summary_map = {}
+        stale_hidden_count = 0
+
+        for s in sessions:
+            exam = s.exam
+            base_duration = getattr(exam, 'duration_minutes', 50) or 50
+            allowed_minutes = base_duration + (s.extra_time_minutes or 0)
+            elapsed_seconds = s.get_duration_spent_seconds(now=now)
+            remaining_seconds = (allowed_minutes * 60) - (elapsed_seconds or 0)
+
+            last_seen = s.last_activity_at or s.start_time
+            seconds_since_activity = max(0, int((now - last_seen).total_seconds())) if last_seen else None
+
+            # Exclude abandoned zombie sessions long past deadline without heartbeat
+            if (
+                remaining_seconds < -self.STALE_OVERTIME_GRACE_SECONDS
+                and (seconds_since_activity is None or seconds_since_activity > self.STALE_OVERTIME_GRACE_SECONDS)
+            ):
+                stale_hidden_count += 1
+                continue
+
+            if remaining_seconds <= 0:
+                connection_state = 'OVERTIME'
+            elif seconds_since_activity is not None and seconds_since_activity <= self.ONLINE_HEARTBEAT_SECONDS:
+                connection_state = 'ONLINE'
+            else:
+                connection_state = 'IDLE'
+
+            exam_meta = exam_meta_map.get(exam.id)
+            answered_total, student_total_questions, progress_pct = _compute_session_progress(s, exam_meta)
+
+            student = s.student
+            active_sessions.append({
+                "session_id": s.id,
+                "student_id": student.id,
+                "username": student.username,
+                "full_name": student.full_name or student.username,
+                "class_name": student.class_name or 'Chưa phân lớp',
+                "school_id": student.student_id or student.username,
+                "exam_id": exam.id,
+                "exam_title": exam.title,
+                "exam_type": exam.exam_type,
+                "duration_minutes": base_duration,
+                "allowed_minutes": allowed_minutes,
+                "extra_time_minutes": s.extra_time_minutes,
+                "selected_branch": s.selected_branch,
+                "start_time": s.start_time,
+                "last_activity_at": last_seen,
+                "seconds_since_activity": seconds_since_activity,
+                "elapsed_seconds": elapsed_seconds,
+                "remaining_seconds": remaining_seconds,
+                "connection_state": connection_state,
+                "answered_count": answered_total,
+                "total_questions": student_total_questions,
+                "progress_percentage": progress_pct,
+                "violation_count": s.violation_count,
+                "max_violations": exam.max_tab_violations,
+            })
+
+            summary = exams_summary_map.get(exam.id)
+            if not summary:
+                exams_summary_map[exam.id] = {
+                    "exam_id": exam.id,
+                    "exam_title": exam.title,
+                    "exam_type": exam.exam_type,
+                    "duration_minutes": base_duration,
+                    "active_count": 1,
+                }
+            else:
+                summary["active_count"] += 1
+
+        exams_summary = sorted(
+            exams_summary_map.values(),
+            key=lambda item: (-item["active_count"], item["exam_title"]),
+        )
+        unique_student_ids = {item["student_id"] for item in active_sessions}
+
+        return Response({
+            "server_now": now.isoformat(),
+            "total_active_students": len(unique_student_ids),
+            "total_active_sessions": len(active_sessions),
+            "active_exams_count": len(exams_summary),
+            "stale_hidden_count": stale_hidden_count,
+            "exams_summary": exams_summary,
+            "sessions": active_sessions,
+        })
+
+
 class SessionControlView(APIView):
     """
     Teacher/Super Admin actions: Unlock session, Add Extra Time, Force Submit.
@@ -571,6 +763,7 @@ class SessionControlView(APIView):
             session.lock_reason = ''
             session.submit_time = None
             session.submission_type = ''
+            session.last_activity_at = timezone.now()
             session.save()
             return Response({
                 "message": f"Đã mở khóa phòng thi thành công cho thí sinh {session.student.full_name or session.student.username}.",
@@ -639,7 +832,8 @@ class AutoSaveDraftView(APIView):
 
         draft = request.data.get('draft', {})
         session.draft_answers = draft
-        session.save(update_fields=['draft_answers'])
+        session.last_activity_at = now
+        session.save(update_fields=['draft_answers', 'last_activity_at'])
 
         return Response({
             "status": "saved",

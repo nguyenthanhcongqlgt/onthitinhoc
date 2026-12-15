@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
 import { authApi, examsApi, assessmentApi, classApi, bankApi, sittingsApi, foldersApi } from '../services/api';
-import { User, ExamInfo, ExamFolder, ExamSessionDetail, SystemStats, QuestionFeedback, ClassRoom, QuestionCategory, BankQuestion, ExamSitting } from '../types';
+import { User, ExamInfo, ExamFolder, ExamSessionDetail, SystemStats, QuestionFeedback, ClassRoom, QuestionCategory, BankQuestion, ExamSitting, LiveActiveSessionsData } from '../types';
 const ConfirmModal = React.lazy(() => import('../components/common/ConfirmModal').then(m => ({ default: m.ConfirmModal })));
 const DocxImportModal = React.lazy(() => import('../components/exam/DocxImportModal').then(m => ({ default: m.DocxImportModal })));
 const AssignExamModal = React.lazy(() => import('../components/exam/AssignExamModal').then(m => ({ default: m.AssignExamModal })));
@@ -28,6 +28,7 @@ const StudentExamTrackingModal = React.lazy(() => import('../components/exam/Stu
 import { SystemStatsTab } from '../components/admin/SystemStatsTab';
 import { SittingsTab } from '../components/exam/SittingsTab';
 import { BankTab } from '../components/bank/BankTab';
+import { LiveActiveStudentsPanel } from '../components/exam/LiveActiveStudentsPanel';
 import { AppShell, AppShellSidebarGroup } from '../components/common/AppShell';
 import { PaginationBar } from '../components/common/PaginationBar';
 import { formatDurationCompact, getSubmissionBadgeMeta } from '../utils/examTimeUtils';
@@ -111,6 +112,10 @@ export const TeacherDashboard: React.FC = () => {
   const [resetPasswordTargetUser, setResetPasswordTargetUser] = useState<User | null>(null);
   const [editUserTarget, setEditUserTarget] = useState<User | null>(null);
   const [trackingStudent, setTrackingStudent] = useState<{ id: number; name: string } | null>(null);
+  const [liveActiveData, setLiveActiveData] = useState<LiveActiveSessionsData | null>(null);
+  const [isLiveActiveLoading, setIsLiveActiveLoading] = useState<boolean>(true);
+  const [isLiveActiveRefreshing, setIsLiveActiveRefreshing] = useState<boolean>(false);
+  const [liveActiveError, setLiveActiveError] = useState<string>('');
 
   // Question Feedbacks / Disputes state
   const [feedbacks, setFeedbacks] = useState<QuestionFeedback[]>([]);
@@ -236,9 +241,45 @@ export const TeacherDashboard: React.FC = () => {
     }
   };
 
+  const fetchLiveActiveSessions = useCallback(async (manual = false) => {
+    if (manual) setIsLiveActiveRefreshing(true);
+    try {
+      const res = await assessmentApi.getLiveActiveSessions();
+      setLiveActiveData(res);
+      setLiveActiveError('');
+    } catch (err: any) {
+      console.error('Failed to fetch live active sessions:', err);
+      setLiveActiveError(err.response?.data?.detail || 'Không thể tải danh sách học sinh đang làm bài.');
+    } finally {
+      setIsLiveActiveLoading(false);
+      if (manual) setIsLiveActiveRefreshing(false);
+    }
+  }, []);
+
   useEffect(() => {
     fetchData();
   }, [isAdmin]);
+
+  useEffect(() => {
+    fetchLiveActiveSessions(false);
+    const interval = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        fetchLiveActiveSessions(false);
+      }
+    }, 10000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        fetchLiveActiveSessions(false);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [fetchLiveActiveSessions]);
 
   // Reset exam page when filters change
   useEffect(() => { setExamPage(1); }, [examTypeFilter, ownershipFilter, examSearch, selectedFolderId, examSortBy]);
@@ -572,6 +613,15 @@ export const TeacherDashboard: React.FC = () => {
       }
       headerActions={
         <>
+          {(liveActiveData?.total_active_students ?? 0) > 0 && (
+            <span
+              className="hidden md:inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-300"
+              title={`${liveActiveData?.total_active_students} học sinh đang làm bài ở ${liveActiveData?.active_exams_count} đề thi`}
+            >
+              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span>{liveActiveData?.total_active_students} đang thi</span>
+            </span>
+          )}
           <Link
             to="/teacher/create-exam"
             className="hidden sm:inline-flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 px-3 py-2 text-xs font-bold text-white shadow-sm transition-colors"
@@ -609,6 +659,16 @@ export const TeacherDashboard: React.FC = () => {
             {actionMsg}
           </div>
         )}
+
+        <LiveActiveStudentsPanel
+          data={liveActiveData}
+          isLoading={isLiveActiveLoading}
+          isRefreshing={isLiveActiveRefreshing}
+          error={liveActiveError}
+          onRefresh={() => fetchLiveActiveSessions(true)}
+          onOpenLiveProctor={(examId) => setLiveProctorExamId(examId)}
+          onInspectStudent={(student) => setTrackingStudent(student)}
+        />
 
         {/* TAB 1: EXAMS MANAGEMENT */}
         {activeTab === 'EXAMS' && (() => {
@@ -2439,7 +2499,10 @@ export const TeacherDashboard: React.FC = () => {
         {liveProctorExamId !== null && (
           <LiveProctorModal
             examId={liveProctorExamId}
-            onClose={() => setLiveProctorExamId(null)}
+            onClose={() => {
+              setLiveProctorExamId(null);
+              fetchLiveActiveSessions(false);
+            }}
           />
         )}
 
