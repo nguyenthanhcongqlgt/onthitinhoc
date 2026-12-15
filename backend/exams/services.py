@@ -1,6 +1,6 @@
 import random
 from typing import Dict, List, Any
-from .models import Exam, Question, QuestionOption
+from .models import Exam, Question, QuestionOption, SittingAssignment
 from .code_sanitizer import sanitize_question_code_fields
 
 class ExamSecurityService:
@@ -105,6 +105,21 @@ class ExamSecurityService:
                 for idx, q in enumerate(part2_ict_questions)
             ]
 
+        effective_allow_run_code = bool(exam.allow_run_code)
+        if user_id and session_id:
+            active_assign = (
+                SittingAssignment.objects.filter(
+                    student_id=user_id,
+                    exam=exam,
+                    sitting__is_active=True,
+                )
+                .select_related('sitting')
+                .order_by('-id')
+                .first()
+            )
+            if active_assign:
+                effective_allow_run_code = bool(active_assign.sitting.allow_run_code)
+
         return {
             'exam': {
                 'id': exam.id,
@@ -113,6 +128,7 @@ class ExamSecurityService:
                 'duration_minutes': exam.duration_minutes,
                 'branch_mode': exam.branch_mode,
                 'max_tab_violations': exam.max_tab_violations,
+                'allow_run_code': effective_allow_run_code,
                 'part1_total_points': float(exam.part1_total_points),
                 'part2_total_points': float(exam.part2_total_points),
                 'total_points': float(exam.total_points),

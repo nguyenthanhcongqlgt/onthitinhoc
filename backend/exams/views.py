@@ -210,6 +210,15 @@ class ExamViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(creator=self.request.user)
 
+    def perform_update(self, serializer):
+        sitting = serializer.save()
+        if sitting.is_active:
+            for exam in sitting.exams.all():
+                exam.allow_run_code = sitting.allow_run_code
+                exam.show_score_after_test = sitting.show_score_after_test
+                exam.show_explanation_after_test = sitting.show_explanation_after_test
+                exam.save(update_fields=['allow_run_code', 'show_score_after_test', 'show_explanation_after_test', 'updated_at'])
+
     def perform_destroy(self, instance):
         user = self.request.user
         if user != instance.creator and user.role != User.Role.ADMIN and not user.is_superuser:
@@ -248,18 +257,27 @@ class ExamViewSet(viewsets.ModelViewSet):
         access_code = request.data.get('access_code', '').strip()
         access_type = request.data.get('access_type', exam.access_type)
 
-        show_score_after_test = request.data.get('show_score_after_test', exam.show_score_after_test)
-        show_explanation_after_test = request.data.get('show_explanation_after_test', exam.show_explanation_after_test)
-        allow_run_code = request.data.get('allow_run_code', exam.allow_run_code)
+        def _parse_bool(val, default=True):
+            if val is None:
+                return default
+            if isinstance(val, bool):
+                return val
+            if isinstance(val, str):
+                return val.strip().lower() in ('true', '1', 'yes', 'on')
+            return bool(val)
+
+        show_score_after_test = _parse_bool(request.data.get('show_score_after_test'), exam.show_score_after_test)
+        show_explanation_after_test = _parse_bool(request.data.get('show_explanation_after_test'), exam.show_explanation_after_test)
+        allow_run_code = _parse_bool(request.data.get('allow_run_code'), exam.allow_run_code)
 
         exam.is_assigned = is_assigned
         exam.assigned_classes = assigned_classes
         exam.assigned_start_time = assigned_start_time if assigned_start_time else None
         exam.assigned_end_time = assigned_end_time if assigned_end_time else None
         exam.max_attempts = max_attempts
-        exam.allow_run_code = bool(allow_run_code)
-        exam.show_score_after_test = bool(show_score_after_test)
-        exam.show_explanation_after_test = bool(show_explanation_after_test)
+        exam.allow_run_code = allow_run_code
+        exam.show_score_after_test = show_score_after_test
+        exam.show_explanation_after_test = show_explanation_after_test
         branch_mode = request.data.get('branch_mode')
         if branch_mode in [Exam.BranchMode.SINGLE, Exam.BranchMode.BOTH]:
             exam.branch_mode = branch_mode
@@ -2394,6 +2412,15 @@ class ExamSittingViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(creator=self.request.user)
 
+    def perform_update(self, serializer):
+        sitting = serializer.save()
+        if sitting.is_active:
+            for exam in sitting.exams.all():
+                exam.allow_run_code = sitting.allow_run_code
+                exam.show_score_after_test = sitting.show_score_after_test
+                exam.show_explanation_after_test = sitting.show_explanation_after_test
+                exam.save(update_fields=['allow_run_code', 'show_score_after_test', 'show_explanation_after_test', 'updated_at'])
+
     def perform_destroy(self, instance):
         instance.is_active = False
         instance.delete()
@@ -2412,12 +2439,11 @@ class ExamSittingViewSet(viewsets.ModelViewSet):
         sitting.is_active = True
         sitting.save(update_fields=['is_active', 'updated_at'])
 
-        # Đánh dấu các exam liên kết là is_assigned=True
+        # Đánh dấu các exam liên kết là is_assigned=True và đồng bộ cấu hình phòng thi
         for exam in sitting.exams.all():
             if not exam.is_assigned:
                 exam.is_assigned = True
                 exam.is_active = True
-                # Kế thừa cấu hình từ ca thi vào đề
                 if sitting.assigned_classes:
                     exam.assigned_classes = sitting.assigned_classes
                 if sitting.start_time:
@@ -2426,10 +2452,10 @@ class ExamSittingViewSet(viewsets.ModelViewSet):
                     exam.assigned_end_time = sitting.end_time
                 if sitting.max_attempts:
                     exam.max_attempts = sitting.max_attempts
-                exam.allow_run_code = sitting.allow_run_code
-                exam.show_score_after_test = sitting.show_score_after_test
-                exam.show_explanation_after_test = sitting.show_explanation_after_test
-                exam.save()
+            exam.allow_run_code = sitting.allow_run_code
+            exam.show_score_after_test = sitting.show_score_after_test
+            exam.show_explanation_after_test = sitting.show_explanation_after_test
+            exam.save()
 
         return Response({
             "success": True,

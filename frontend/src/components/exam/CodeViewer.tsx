@@ -234,11 +234,11 @@ export const CodeViewer: React.FC<CodeViewerProps> = React.memo(({
 
         {/* Action Controls & Protection Tag */}
         <div className="flex items-center gap-2 sm:gap-3">
-          {allowRunCode && (
+          {allowRunCode ? (
             <button
               type="button"
               onClick={handleOpenPlayground}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all shadow-xs ${
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all shadow-xs cursor-pointer ${
                 user
                   ? 'bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border-emerald-500/40'
                   : 'bg-slate-800/80 hover:bg-amber-600/20 text-slate-400 hover:text-amber-300 border-slate-700/60 hover:border-amber-500/40'
@@ -248,26 +248,36 @@ export const CodeViewer: React.FC<CodeViewerProps> = React.memo(({
               {user ? <Play className="h-3 w-3 fill-current" /> : <Lock className="h-3 w-3 text-amber-400" />}
               <span>Chạy thử</span>
             </button>
+          ) : (
+            <span
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-slate-700/80 bg-slate-800/70 text-[11px] font-semibold text-slate-400"
+              title="Giáo viên đã khóa tính năng chạy thử và sao chép mã nguồn trong bài thi này"
+            >
+              <Lock className="h-3 w-3 text-amber-400" aria-hidden="true" />
+              <span>Khóa chạy thử</span>
+            </span>
           )}
 
-          <button
-            type="button"
-            onClick={() => handleCopy(extractedSnippets[activeTab]?.code || '')}
-            className="flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200 transition-colors"
-            title="Sao chép mã"
-          >
-            {copied ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-emerald-400" />
-                <span className="text-emerald-400 font-semibold">Đã chép</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5" />
-                <span>Sao chép</span>
-              </>
-            )}
-          </button>
+          {allowRunCode && (
+            <button
+              type="button"
+              onClick={() => handleCopy(extractedSnippets[activeTab]?.code || '')}
+              className="flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
+              title="Sao chép mã"
+            >
+              {copied ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  <span className="text-emerald-400 font-semibold">Đã chép</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>Sao chép</span>
+                </>
+              )}
+            </button>
+          )}
 
           <div className="hidden sm:flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full bg-red-500/80"></span>
@@ -298,7 +308,7 @@ export const CodeViewer: React.FC<CodeViewerProps> = React.memo(({
                   <div className={`pl-3 flex-1 ${fontClass}`}>
                     <pre
                       className={`language-${langClass} !m-0 !bg-transparent !p-0`}
-                      style={{ whiteSpace: 'pre', tabSize: 4, WebkitUserSelect: 'text', userSelect: 'text' }}
+                      style={{ whiteSpace: 'pre', tabSize: 4, WebkitUserSelect: allowRunCode ? 'text' : 'none', userSelect: allowRunCode ? 'text' : 'none' }}
                     >
                       <code style={{ whiteSpace: 'pre', tabSize: 4 }}>{snippet.code}</code>
                     </pre>
@@ -330,7 +340,7 @@ export const CodeViewer: React.FC<CodeViewerProps> = React.memo(({
                   ? 'markup'
                   : extractedSnippets[activeTab].language
               } !m-0 !bg-transparent !p-0`}
-              style={{ whiteSpace: 'pre', tabSize: 4, WebkitUserSelect: 'text', userSelect: 'text' }}
+              style={{ whiteSpace: 'pre', tabSize: 4, WebkitUserSelect: allowRunCode ? 'text' : 'none', userSelect: allowRunCode ? 'text' : 'none' }}
             >
               <code style={{ whiteSpace: 'pre', tabSize: 4 }}>{extractedSnippets[activeTab].code}</code>
             </pre>
@@ -339,12 +349,14 @@ export const CodeViewer: React.FC<CodeViewerProps> = React.memo(({
       )}
 
       {/* Interactive Code Playground Modal */}
-      <PlaygroundModal
-        isOpen={isPlaygroundOpen}
-        onClose={() => setIsPlaygroundOpen(false)}
-        initialCode={extractedSnippets[activeTab]?.code || ''}
-        initialLanguage={extractedSnippets[activeTab]?.language || language}
-      />
+      {allowRunCode && (
+        <PlaygroundModal
+          isOpen={isPlaygroundOpen}
+          onClose={() => setIsPlaygroundOpen(false)}
+          initialCode={extractedSnippets[activeTab]?.code || ''}
+          initialLanguage={extractedSnippets[activeTab]?.language || language}
+        />
+      )}
 
       <ConfirmModal
         isOpen={showLoginConfirm}
