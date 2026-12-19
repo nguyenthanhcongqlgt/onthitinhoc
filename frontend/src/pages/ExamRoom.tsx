@@ -211,22 +211,37 @@ export const ExamRoom: React.FC = () => {
 
   // C4: Dùng useRef để giữ reference ổn định, tránh reset interval liên tục
   const draftAnswersRef = React.useRef({ part1Answers, part2Answers, flaggedQuestions, eliminatedOptions });
+  const lastSyncedDraftJsonRef = React.useRef<string>('');
+  const latestBroadcastIdRef = React.useRef<number | null>(latestBroadcastId);
+  useEffect(() => {
+    latestBroadcastIdRef.current = latestBroadcastId;
+  }, [latestBroadcastId]);
   useEffect(() => {
     draftAnswersRef.current = { part1Answers, part2Answers, flaggedQuestions, eliminatedOptions };
   }, [part1Answers, part2Answers, flaggedQuestions, eliminatedOptions]);
 
-  // Server-side Auto-Save periodic timer (every 15s)
+  // Server-side Auto-Save & Heartbeat timer (every 30s; sends lightweight heartbeat if draft unchanged)
   const syncDraftToServer = useCallback(async () => {
     if (isPreview || !payload || !payload.session_id || !navigator.onLine) return;
     setIsSyncing(true);
     try {
       const { part1Answers: p1, part2Answers: p2, flaggedQuestions: fg, eliminatedOptions: el } = draftAnswersRef.current;
-      const res = await assessmentApi.autoSaveDraft(payload.session_id, {
+      const draftObj = {
         part1: p1,
         part2: p2,
         flagged: Array.from(fg),
         eliminated: el,
-      });
+      };
+      const serialized = JSON.stringify(draftObj);
+      const isUnchanged = serialized === lastSyncedDraftJsonRef.current;
+      const res = await assessmentApi.autoSaveDraft(
+        payload.session_id,
+        draftObj,
+        isUnchanged ? { heartbeatOnly: true } : undefined
+      );
+      if (!isUnchanged) {
+        lastSyncedDraftJsonRef.current = serialized;
+      }
       if (typeof res?.extra_time_minutes === 'number' && res.extra_time_minutes !== extraTimeMinutes) {
         if (res.extra_time_minutes > extraTimeMinutes) {
           toast.info(`Giám thị vừa cộng thêm ${res.extra_time_minutes - extraTimeMinutes} phút làm bài cho bạn.`);
@@ -243,19 +258,21 @@ export const ExamRoom: React.FC = () => {
 
   useEffect(() => {
     if (!hasStarted || !payload) return;
-    const interval = setInterval(syncDraftToServer, 15000);
+    const interval = setInterval(syncDraftToServer, 30000);
     return () => clearInterval(interval);
   }, [hasStarted, syncDraftToServer, payload]);
 
-  // Broadcast Polling (every 15s) for Students
+  // Broadcast Polling (every 30s, only when exam belongs to a sitting and tab is visible)
   useEffect(() => {
-    if (!hasStarted || !payload || isPreview || user?.role !== 'STUDENT') return;
+    if (!hasStarted || !payload || isPreview || user?.role !== 'STUDENT' || !payload.has_sitting) return;
     const fetchBroadcasts = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       try {
         const broadcasts = await assessmentApi.getBroadcasts(payload.session_id);
         if (broadcasts.length > 0) {
-          const latest = broadcasts[0]; // Assuming descending order by created_at
-          if (latest.id !== latestBroadcastId) {
+          const latest = broadcasts[0];
+          if (latest.id !== latestBroadcastIdRef.current) {
+            latestBroadcastIdRef.current = latest.id;
             setLatestBroadcastId(latest.id);
             setBroadcastMessage(latest.message);
             setShowBroadcastToast(true);
@@ -267,9 +284,9 @@ export const ExamRoom: React.FC = () => {
       }
     };
     fetchBroadcasts();
-    const intervalId = setInterval(fetchBroadcasts, 15000);
+    const intervalId = setInterval(fetchBroadcasts, 30000);
     return () => clearInterval(intervalId);
-  }, [hasStarted, payload, isPreview, user?.role, latestBroadcastId]);
+  }, [hasStarted, payload, isPreview, user?.role]);
 
   // Network Connectivity Event Listeners
   useEffect(() => {

@@ -24,7 +24,10 @@ class QuestionCategoryViewSet(viewsets.ModelViewSet):
     permission_classes = [IsTeacherOrAdmin]
 
     def get_queryset(self):
-        return QuestionCategory.objects.all()
+        from django.db.models import Count
+        return QuestionCategory.objects.select_related('created_by').annotate(
+            _question_count=Count('questions', distinct=True)
+        )
 
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
@@ -37,7 +40,7 @@ class BankQuestionViewSet(viewsets.ModelViewSet):
     search_fields = ['content']
 
     def get_queryset(self):
-        return BankQuestion.objects.all()
+        return BankQuestion.objects.select_related('category', 'created_by').prefetch_related('options').all()
 
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)

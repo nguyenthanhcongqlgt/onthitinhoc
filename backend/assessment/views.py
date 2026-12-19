@@ -151,6 +151,9 @@ class StartExamSessionView(APIView):
             user_id=student.id
         )
 
+        from exams.models import SittingAssignment
+        has_sitting = SittingAssignment.objects.filter(student=student, exam=exam).exists()
+
         return Response({
             'session_id': session.id,
             'start_time': session.start_time,
@@ -159,6 +162,7 @@ class StartExamSessionView(APIView):
             'selected_branch': session.selected_branch,
             'violation_count': session.violation_count,
             'max_tab_violations': exam.max_tab_violations,
+            'has_sitting': has_sitting,
             'data': payload
         })
 
@@ -349,8 +353,25 @@ class ExamSessionListView(generics.ListAPIView):
         exam_id = self.request.query_params.get('exam_id')
         if exam_id:
             qs = qs.filter(exam_id=exam_id)
-            
-        return qs.select_related('student', 'exam')
+
+        qs = qs.select_related('student', 'exam').defer(
+            'draft_answers',
+            'exam__description',
+            'exam__part2_matrix_rules',
+            'exam__assigned_classes',
+            'exam__allowed_classes',
+            'student__password',
+        )
+
+        limit_param = self.request.query_params.get('limit')
+        if limit_param:
+            try:
+                limit = max(1, min(int(limit_param), 2000))
+                qs = qs[:limit]
+            except (TypeError, ValueError):
+                pass
+
+        return qs
 
 
 class ExamSessionDetailView(generics.RetrieveAPIView):
@@ -544,8 +565,26 @@ class LiveProctorView(APIView):
         if not (request.user.role in [User.Role.ADMIN, User.Role.TEACHER] or request.user.is_superuser):
             return Response({"detail": "Chỉ có Giáo viên hoặc Admin mới có quyền giám sát phòng thi."}, status=status.HTTP_403_FORBIDDEN)
 
-        exam = get_object_or_404(Exam, id=exam_id)
-        sessions = ExamSession.objects.filter(exam=exam).select_related('student').prefetch_related('answers').order_by('-start_time')
+        from django.db.models import Prefetch
+        exam = get_object_or_404(
+            Exam.objects.only('id', 'title', 'duration_minutes', 'max_tab_violations'),
+            id=exam_id,
+        )
+        sessions = (
+            ExamSession.objects.filter(exam=exam)
+            .select_related('student')
+            .defer('competency_scores', 'student__password')
+            .prefetch_related(
+                Prefetch(
+                    'answers',
+                    queryset=StudentAnswer.objects.only(
+                        'id', 'session_id', 'question_id',
+                        'selected_option_id', 'selected_option_label', 'part2_answers',
+                    ),
+                )
+            )
+            .order_by('-start_time')
+        )
 
         exam_meta = _build_exam_question_meta([exam.id])[exam.id]
 
@@ -615,7 +654,7 @@ class LiveActiveSessionsView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     STALE_OVERTIME_GRACE_SECONDS = 1800  # 30 minutes past deadline with no heartbeat
-    ONLINE_HEARTBEAT_SECONDS = 45       # AutoSave runs every 15s
+    ONLINE_HEARTBEAT_SECONDS = 65       # AutoSave/Heartbeat runs every 25-30s
 
     def get(self, request):
         user = request.user
@@ -629,7 +668,15 @@ class LiveActiveSessionsView(APIView):
         qs = ExamSession.objects.filter(
             status=ExamSession.Status.IN_PROGRESS,
             is_locked=False,
-        ).select_related('student', 'exam').order_by('-start_time')
+        ).select_related('student', 'exam').only(
+            'id', 'student_id', 'exam_id', 'status', 'is_locked',
+            'start_time', 'last_activity_at', 'extra_time_minutes',
+            'selected_branch', 'violation_count', 'draft_answers',
+            'student__id', 'student__username', 'student__full_name',
+            'student__class_name', 'student__student_id',
+            'exam__id', 'exam__title', 'exam__exam_type',
+            'exam__duration_minutes', 'exam__max_tab_violations',
+        ).order_by('-start_time')
 
         scope = request.query_params.get('scope', 'all').lower()
         if scope == 'mine':
@@ -811,7 +858,16 @@ class AutoSaveDraftView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, session_id):
-        session = get_object_or_404(ExamSession, id=session_id, student=request.user)
+        session = get_object_or_404(
+            ExamSession.objects.select_related('exam').only(
+                'id', 'student_id', 'exam_id', 'status', 'start_time',
+                'extra_time_minutes', 'is_locked', 'lock_reason',
+                'submit_time', 'submission_type', 'last_activity_at',
+                'exam__id', 'exam__duration_minutes',
+            ),
+            id=session_id,
+            student=request.user,
+        )
         if session.status != ExamSession.Status.IN_PROGRESS:
             return Response({"detail": "Phiên thi không ở trạng thái làm bài."}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -827,13 +883,17 @@ class AutoSaveDraftView(APIView):
             session.lock_reason = "Quá thời gian làm bài quy định (Phát hiện gian lận qua AutoSave)."
             session.submit_time = now
             session.submission_type = ExamSession.SubmissionType.AUTO_TIMEOUT
-            session.save()
+            session.save(update_fields=['status', 'is_locked', 'lock_reason', 'submit_time', 'submission_type'])
             return Response({"detail": "Đã quá hạn thời gian làm bài, hệ thống đã khóa bài thi."}, status=status.HTTP_403_FORBIDDEN)
 
-        draft = request.data.get('draft', {})
-        session.draft_answers = draft
-        session.last_activity_at = now
-        session.save(update_fields=['draft_answers', 'last_activity_at'])
+        if request.data.get('heartbeat_only'):
+            session.last_activity_at = now
+            session.save(update_fields=['last_activity_at'])
+        else:
+            draft = request.data.get('draft', {})
+            session.draft_answers = draft
+            session.last_activity_at = now
+            session.save(update_fields=['draft_answers', 'last_activity_at'])
 
         return Response({
             "status": "saved",
@@ -954,17 +1014,22 @@ class ExamBroadcastView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, session_id):
-        session = get_object_or_404(ExamSession, id=session_id)
-        if request.user.role == User.Role.STUDENT and request.user != session.student:
+        session = get_object_or_404(
+            ExamSession.objects.only('id', 'student_id', 'exam_id'),
+            id=session_id,
+        )
+        if request.user.role == User.Role.STUDENT and request.user.id != session.student_id:
             return Response({"detail": "Không có quyền truy cập."}, status=status.HTTP_403_FORBIDDEN)
-        
+
         # Tìm sitting của session này
         from exams.models import SittingAssignment
-        assignment = SittingAssignment.objects.filter(student=session.student, exam=session.exam).first()
+        assignment = SittingAssignment.objects.filter(
+            student_id=session.student_id, exam_id=session.exam_id
+        ).only('id', 'sitting_id').first()
         if not assignment:
             return Response([]) # No sitting
 
-        broadcasts = ExamBroadcast.objects.filter(sitting=assignment.sitting).order_by('-created_at')
+        broadcasts = ExamBroadcast.objects.filter(sitting_id=assignment.sitting_id).order_by('-created_at')
         data = [{"id": b.id, "message": b.message, "created_at": b.created_at} for b in broadcasts]
         return Response(data)
 
@@ -1115,4 +1180,67 @@ class StudentExamTrackingView(APIView):
             "in_progress_exams": in_progress_exams,
             "not_started_exams": not_started_exams,
         })
+
+
+class TeacherDashboardCountsView(APIView):
+    """
+    Lightweight SQL COUNT-only endpoint for Teacher/Admin sidebar badges.
+    Replaces downloading full lists of sessions, bank questions, and users on initial load.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        is_admin = user.role == User.Role.ADMIN or user.is_superuser
+        if not (is_admin or user.role == User.Role.TEACHER):
+            return Response(
+                {"detail": "Chỉ có Giáo viên hoặc Super Admin mới có quyền xem thống kê dashboard."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        from django.db.models import Q
+        from authentication.models import ClassRoom
+        from exams.models import ExamSitting, QuestionFeedback, BankQuestion
+
+        if is_admin:
+            exams_count = Exam.objects.count()
+            sittings_count = ExamSitting.objects.count()
+            sessions_count = ExamSession.objects.count()
+            classrooms_count = ClassRoom.objects.count()
+            feedbacks_qs = QuestionFeedback.objects.all()
+            users_count = User.objects.count()
+            teachers_count = User.objects.filter(role=User.Role.TEACHER).count()
+        else:
+            exams_count = Exam.objects.filter(
+                Q(creator=user) | Q(shared_teachers=user) | Q(is_shared_with_all_teachers=True)
+            ).distinct().count()
+            sittings_count = ExamSitting.objects.filter(
+                Q(creator=user) | Q(creator__isnull=True)
+            ).count()
+            sessions_count = ExamSession.objects.filter(
+                Q(exam__creator=user) | Q(exam__shared_teachers=user) | Q(exam__is_shared_with_all_teachers=True)
+            ).distinct().count()
+            classrooms_count = ClassRoom.objects.filter(teacher=user).count()
+            feedbacks_qs = QuestionFeedback.objects.filter(
+                Q(exam__creator=user) | Q(exam__shared_teachers=user) | Q(exam__is_shared_with_all_teachers=True)
+            ).distinct()
+            users_count = 0
+            teachers_count = 0
+
+        feedbacks_count = feedbacks_qs.count()
+        pending_feedbacks_count = feedbacks_qs.filter(status=QuestionFeedback.Status.PENDING).count()
+        bank_questions_count = BankQuestion.objects.count()
+
+        return Response({
+            "exams": exams_count,
+            "sittings": sittings_count,
+            "sessions": sessions_count,
+            "bank_questions": bank_questions_count,
+            "classrooms": classrooms_count,
+            "feedbacks": feedbacks_count,
+            "pending_feedbacks": pending_feedbacks_count,
+            "users": users_count,
+            "teachers": teachers_count,
+        })
+
 

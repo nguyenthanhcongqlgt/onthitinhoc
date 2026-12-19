@@ -3,7 +3,7 @@ import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
 import { authApi, examsApi, assessmentApi, classApi, bankApi, sittingsApi, foldersApi } from '../services/api';
-import { User, ExamInfo, ExamFolder, ExamSessionDetail, SystemStats, QuestionFeedback, ClassRoom, QuestionCategory, BankQuestion, ExamSitting, LiveActiveSessionsData } from '../types';
+import { User, ExamInfo, ExamFolder, ExamSessionDetail, SystemStats, QuestionFeedback, ClassRoom, QuestionCategory, BankQuestion, ExamSitting, LiveActiveSessionsData, TeacherDashboardCounts } from '../types';
 const ConfirmModal = React.lazy(() => import('../components/common/ConfirmModal').then(m => ({ default: m.ConfirmModal })));
 const DocxImportModal = React.lazy(() => import('../components/exam/DocxImportModal').then(m => ({ default: m.DocxImportModal })));
 const AssignExamModal = React.lazy(() => import('../components/exam/AssignExamModal').then(m => ({ default: m.AssignExamModal })));
@@ -116,6 +116,8 @@ export const TeacherDashboard: React.FC = () => {
   const [isLiveActiveLoading, setIsLiveActiveLoading] = useState<boolean>(true);
   const [isLiveActiveRefreshing, setIsLiveActiveRefreshing] = useState<boolean>(false);
   const [liveActiveError, setLiveActiveError] = useState<string>('');
+  const [dashboardCounts, setDashboardCounts] = useState<TeacherDashboardCounts | null>(null);
+  const loadedTabsRef = React.useRef<Set<string>>(new Set());
 
   // Question Feedbacks / Disputes state
   const [feedbacks, setFeedbacks] = useState<QuestionFeedback[]>([]);
@@ -200,46 +202,96 @@ export const TeacherDashboard: React.FC = () => {
   const [bankPage, setBankPage] = useState<number>(1);
   const BANK_PER_PAGE = 15;
 
-  const fetchData = async () => {
+  const fetchCounts = useCallback(async () => {
     try {
-      const results = await Promise.allSettled([
-        examsApi.getExams(),
-        assessmentApi.getSessions(),
-        examsApi.getQuestionFeedbacks(),
-        classApi.getClasses(),
-        bankApi.getCategories(),
-        bankApi.getQuestions(),
-        sittingsApi.list(),
-        foldersApi.getFolders(),
-      ]);
-      const getVal = <T,>(idx: number, fallback: T): T =>
-        results[idx].status === 'fulfilled' ? (results[idx] as PromiseFulfilledResult<T>).value : fallback;
+      const counts = await assessmentApi.getDashboardCounts();
+      setDashboardCounts(counts);
+    } catch (err) {
+      console.error('Failed to fetch dashboard counts:', err);
+    }
+  }, []);
 
-      setExams(getVal(0, []));
-      setSessions(getVal(1, []));
-      setFeedbacks(getVal(2, []));
-      setClassRooms(getVal(3, []));
-      setBankCategories(getVal(4, []));
-      setBankQuestions(getVal(5, []));
-      setSittings(getVal(6, []));
-      setFolders(getVal(7, []));
+  const loadTabData = useCallback(async (tab: typeof activeTab, force = false) => {
+    const loaded = loadedTabsRef.current;
+    if (!force && loaded.has(tab)) return;
 
-      if (isAdmin) {
-        const adminResults = await Promise.allSettled([
-          authApi.getPendingTeachers(),
-          authApi.getUsers(),
-          authApi.getSystemStats(),
+    try {
+      if (tab === 'EXAMS') {
+        const [exRes, folRes] = await Promise.allSettled([
+          examsApi.getExams(),
+          foldersApi.getFolders(),
         ]);
-        if (adminResults[0].status === 'fulfilled') setPendingTeachers(adminResults[0].value);
-        if (adminResults[1].status === 'fulfilled') setUsersList(adminResults[1].value);
-        if (adminResults[2].status === 'fulfilled') setSystemStats(adminResults[2].value);
+        if (exRes.status === 'fulfilled') setExams(exRes.value);
+        if (folRes.status === 'fulfilled') setFolders(folRes.value);
+        loaded.add('EXAMS');
+      } else if (tab === 'SITTINGS') {
+        const tasks: Promise<any>[] = [sittingsApi.list()];
+        const needExams = force || !loaded.has('EXAMS');
+        const needClasses = force || !loaded.has('CLASSES');
+        if (needExams) tasks.push(examsApi.getExams());
+        if (needClasses) tasks.push(classApi.getClasses());
+        const res = await Promise.allSettled(tasks);
+        if (res[0].status === 'fulfilled') setSittings(res[0].value);
+        let idx = 1;
+        if (needExams) {
+          const examItem = res[idx];
+          if (examItem?.status === 'fulfilled') setExams(examItem.value);
+          loaded.add('EXAMS');
+          idx += 1;
+        }
+        if (needClasses) {
+          const classItem = res[idx];
+          if (classItem?.status === 'fulfilled') setClassRooms(classItem.value);
+          loaded.add('CLASSES');
+        }
+        loaded.add('SITTINGS');
+      } else if (tab === 'SESSIONS') {
+        const data = await assessmentApi.getSessions();
+        setSessions(data);
+        loaded.add('SESSIONS');
+      } else if (tab === 'CLASSES') {
+        const data = await classApi.getClasses();
+        setClassRooms(data);
+        loaded.add('CLASSES');
+      } else if (tab === 'BANK') {
+        const [catRes, qRes] = await Promise.allSettled([
+          bankApi.getCategories(),
+          bankApi.getQuestions(),
+        ]);
+        if (catRes.status === 'fulfilled') setBankCategories(catRes.value);
+        if (qRes.status === 'fulfilled') setBankQuestions(qRes.value);
+        loaded.add('BANK');
+      } else if (tab === 'FEEDBACKS') {
+        const data = await examsApi.getQuestionFeedbacks();
+        setFeedbacks(data);
+        loaded.add('FEEDBACKS');
+      } else if (tab === 'USERS' && isAdmin) {
+        const data = await authApi.getUsers();
+        setUsersList(data);
+        loaded.add('USERS');
+      } else if (tab === 'TEACHERS' && isAdmin) {
+        const data = await authApi.getPendingTeachers();
+        setPendingTeachers(data);
+        loaded.add('TEACHERS');
+      } else if (tab === 'STATS' && isAdmin) {
+        const data = await authApi.getSystemStats();
+        setSystemStats(data);
+        loaded.add('STATS');
       }
     } catch (err) {
       console.error(err);
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [isAdmin]);
+
+  const fetchData = useCallback(async () => {
+    loadedTabsRef.current.clear();
+    await Promise.allSettled([
+      fetchCounts(),
+      loadTabData(activeTab, true),
+    ]);
+  }, [activeTab, fetchCounts, loadTabData]);
 
   const fetchLiveActiveSessions = useCallback(async (manual = false) => {
     if (manual) setIsLiveActiveRefreshing(true);
@@ -257,8 +309,12 @@ export const TeacherDashboard: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    fetchData();
-  }, [isAdmin]);
+    fetchCounts();
+  }, [fetchCounts, isAdmin]);
+
+  useEffect(() => {
+    loadTabData(activeTab, false);
+  }, [activeTab, loadTabData]);
 
   useEffect(() => {
     fetchLiveActiveSessions(false);
@@ -266,7 +322,7 @@ export const TeacherDashboard: React.FC = () => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
         fetchLiveActiveSessions(false);
       }
-    }, 10000);
+    }, 20000);
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
@@ -437,7 +493,9 @@ export const TeacherDashboard: React.FC = () => {
     });
   };
 
-  const pendingFeedbackCount = feedbacks.filter((f) => f.status === 'PENDING').length;
+  const pendingFeedbackCount = loadedTabsRef.current.has('FEEDBACKS')
+    ? feedbacks.filter((f) => f.status === 'PENDING').length
+    : (dashboardCounts?.pending_feedbacks ?? 0);
 
   const sidebarGroups: AppShellSidebarGroup[] = [
     {
@@ -447,7 +505,7 @@ export const TeacherDashboard: React.FC = () => {
           id: 'EXAMS',
           label: 'Ngân hàng Đề thi',
           icon: <FileText className="h-4 w-4" />,
-          badge: exams.length,
+          badge: loadedTabsRef.current.has('EXAMS') ? exams.length : (dashboardCounts?.exams ?? 0),
           active: activeTab === 'EXAMS',
           onClick: () => setActiveTab('EXAMS'),
         },
@@ -455,7 +513,7 @@ export const TeacherDashboard: React.FC = () => {
           id: 'SITTINGS',
           label: 'Ca thi & Phòng thi',
           icon: <Users className="h-4 w-4" />,
-          badge: sittings.length,
+          badge: loadedTabsRef.current.has('SITTINGS') ? sittings.length : (dashboardCounts?.sittings ?? 0),
           active: activeTab === 'SITTINGS',
           onClick: () => setActiveTab('SITTINGS'),
         },
@@ -463,7 +521,7 @@ export const TeacherDashboard: React.FC = () => {
           id: 'SESSIONS',
           label: 'Lịch sử Bài làm',
           icon: <Activity className="h-4 w-4" />,
-          badge: sessions.length,
+          badge: loadedTabsRef.current.has('SESSIONS') ? sessions.length : (dashboardCounts?.sessions ?? 0),
           active: activeTab === 'SESSIONS',
           onClick: () => setActiveTab('SESSIONS'),
         },
@@ -476,7 +534,7 @@ export const TeacherDashboard: React.FC = () => {
           id: 'QUESTION_BANK',
           label: 'Thư viện Câu hỏi',
           icon: <Layers className="h-4 w-4" />,
-          badge: bankQuestions.length,
+          badge: loadedTabsRef.current.has('BANK') ? bankQuestions.length : (dashboardCounts?.bank_questions ?? 0),
           onClick: () => navigate('/teacher/question-bank'),
         },
         {
@@ -500,7 +558,7 @@ export const TeacherDashboard: React.FC = () => {
           id: 'CLASSES',
           label: 'Quản lý Lớp học',
           icon: <GraduationCap className="h-4 w-4" />,
-          badge: classRooms.length,
+          badge: loadedTabsRef.current.has('CLASSES') ? classRooms.length : (dashboardCounts?.classrooms ?? 0),
           active: activeTab === 'CLASSES',
           onClick: () => setActiveTab('CLASSES'),
         },
@@ -508,7 +566,9 @@ export const TeacherDashboard: React.FC = () => {
           id: 'FEEDBACKS',
           label: 'Phản ánh Câu hỏi',
           icon: <Flag className="h-4 w-4" />,
-          badge: pendingFeedbackCount > 0 ? pendingFeedbackCount : feedbacks.length,
+          badge: pendingFeedbackCount > 0
+            ? pendingFeedbackCount
+            : (loadedTabsRef.current.has('FEEDBACKS') ? feedbacks.length : (dashboardCounts?.feedbacks ?? 0)),
           active: activeTab === 'FEEDBACKS',
           onClick: () => setActiveTab('FEEDBACKS'),
         },
@@ -523,7 +583,7 @@ export const TeacherDashboard: React.FC = () => {
                 id: 'USERS',
                 label: 'Quản lý Người dùng',
                 icon: <Users className="h-4 w-4" />,
-                badge: usersList.length,
+                badge: loadedTabsRef.current.has('USERS') ? usersList.length : (dashboardCounts?.users ?? 0),
                 active: activeTab === 'USERS',
                 onClick: () => setActiveTab('USERS'),
               },
@@ -531,7 +591,7 @@ export const TeacherDashboard: React.FC = () => {
                 id: 'TEACHERS',
                 label: 'Duyệt Giáo viên',
                 icon: <UserCheck className="h-4 w-4" />,
-                badge: pendingTeachers.length,
+                badge: loadedTabsRef.current.has('TEACHERS') ? pendingTeachers.length : (dashboardCounts?.teachers ?? 0),
                 active: activeTab === 'TEACHERS',
                 onClick: () => setActiveTab('TEACHERS'),
               },

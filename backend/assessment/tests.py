@@ -219,3 +219,62 @@ class LiveActiveSessionsTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.data['total_active_students'], 1)
         self.assertEqual(res.data['sessions'][0]['exam_title'], 'Đề Riêng Cô Minh')
+
+    def test_heartbeat_only_preserves_draft_and_has_sitting_flag(self):
+        self.client.force_authenticate(user=self.student1)
+        start_res = self.client.post(f'/api/assessment/exams/{self.exam1.id}/start/')
+        self.assertEqual(start_res.status_code, 200)
+        self.assertFalse(start_res.data['has_sitting'])
+        session_id = start_res.data['session_id']
+
+        draft_payload = {'part1': {str(self.q1.id): self.opt1.id}, 'part2': {}}
+        save_res = self.client.post(
+            f'/api/assessment/sessions/{session_id}/auto-save/',
+            {'draft': draft_payload},
+            format='json',
+        )
+        self.assertEqual(save_res.status_code, 200)
+
+        hb_res = self.client.post(
+            f'/api/assessment/sessions/{session_id}/auto-save/',
+            {'heartbeat_only': True},
+            format='json',
+        )
+        self.assertEqual(hb_res.status_code, 200)
+
+        session = ExamSession.objects.get(id=session_id)
+        self.assertEqual(session.draft_answers, draft_payload)
+
+    def test_dashboard_counts_and_optimized_lists(self):
+        ExamSession.objects.create(
+            student=self.student1,
+            exam=self.exam1,
+            status=ExamSession.Status.SUBMITTED,
+            draft_answers={'part1': {str(self.q1.id): self.opt1.id}},
+        )
+
+        # Student forbidden on dashboard-counts
+        self.client.force_authenticate(user=self.student1)
+        self.assertEqual(self.client.get('/api/assessment/dashboard-counts/').status_code, 403)
+
+        # Teacher counts & deferred session list + annotated exam list + live proctor
+        self.client.force_authenticate(user=self.teacher1)
+        counts_res = self.client.get('/api/assessment/dashboard-counts/')
+        self.assertEqual(counts_res.status_code, 200)
+        self.assertEqual(counts_res.data['exams'], 2)  # exam1 + exam3_shared
+        self.assertEqual(counts_res.data['sessions'], 1)
+
+        sess_res = self.client.get('/api/assessment/sessions/')
+        self.assertEqual(sess_res.status_code, 200)
+        self.assertEqual(len(sess_res.data), 1)
+        self.assertEqual(sess_res.data[0]['exam_title'], 'Đề Thi Thử Số 1')
+
+        exams_res = self.client.get('/api/exams/')
+        self.assertEqual(exams_res.status_code, 200)
+        e1 = next(e for e in exams_res.data if e['id'] == self.exam1.id)
+        self.assertEqual(e1['questions_count']['total'], 2)
+        self.assertEqual(e1['questions_count']['part1'], 1)
+
+        proctor_res = self.client.get(f'/api/assessment/exams/{self.exam1.id}/live-proctor/')
+        self.assertEqual(proctor_res.status_code, 200)
+        self.assertEqual(proctor_res.data['submitted_count'], 1)

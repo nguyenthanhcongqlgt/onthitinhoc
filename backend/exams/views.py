@@ -74,7 +74,12 @@ class ExamFolderViewSet(viewsets.ModelViewSet):
             else:
                 qs = qs.filter(parent_id=parent_param)
 
-        return qs.select_related('creator', 'parent').distinct().order_by('order_index', 'name')
+        return qs.select_related(
+            'creator', 'parent', 'parent__parent', 'parent__parent__parent'
+        ).annotate(
+            _exam_count=models.Count('exams', distinct=True),
+            _children_count=models.Count('children', distinct=True),
+        ).distinct().order_by('order_index', 'name')
 
     def perform_create(self, serializer):
         serializer.save(creator=self.request.user)
@@ -201,7 +206,27 @@ class ExamViewSet(viewsets.ModelViewSet):
                 else:
                     qs = qs.filter(folder_id=folder_id)
 
-        qs = qs.select_related('creator', 'folder').prefetch_related('shared_teachers')
+        qs = qs.select_related(
+            'creator', 'folder', 'folder__parent', 'folder__parent__parent'
+        ).prefetch_related('shared_teachers').annotate(
+            _q_total=models.Count('questions', distinct=True),
+            _q_part1=models.Count(
+                'questions',
+                filter=models.Q(questions__part_type=Question.PartType.PART_I),
+                distinct=True,
+            ),
+            _q_part2_cs=models.Count(
+                'questions',
+                filter=models.Q(questions__part_type=Question.PartType.PART_II, questions__branch=Question.Branch.CS),
+                distinct=True,
+            ),
+            _q_part2_ict=models.Count(
+                'questions',
+                filter=models.Q(questions__part_type=Question.PartType.PART_II, questions__branch=Question.Branch.ICT),
+                distinct=True,
+            ),
+            _shared_teachers_count=models.Count('shared_teachers', distinct=True),
+        )
         if getattr(self, 'action', None) in ['retrieve', 'details_with_questions']:
             qs = qs.prefetch_related('questions__options')
 
@@ -2309,17 +2334,18 @@ class QuestionFeedbackViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
+        base = QuestionFeedback.objects.select_related('student', 'exam', 'question', 'reviewed_by')
         if user.role == User.Role.ADMIN or user.is_superuser:
-            return QuestionFeedback.objects.all().order_by('-created_at')
+            return base.all().order_by('-created_at')
         if user.role == User.Role.TEACHER:
             # Feedbacks for exams created by or shared with teacher
-            return QuestionFeedback.objects.filter(
+            return base.filter(
                 models.Q(exam__creator=user) |
                 models.Q(exam__shared_teachers=user) |
                 models.Q(exam__is_shared_with_all_teachers=True)
             ).distinct().order_by('-created_at')
         # Student sees own feedbacks
-        return QuestionFeedback.objects.filter(student=user).order_by('-created_at')
+        return base.filter(student=user).order_by('-created_at')
 
     def perform_create(self, serializer):
         serializer.save(student=self.request.user)
@@ -2405,9 +2431,18 @@ class ExamSittingViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
+        exams_prefetch = models.Prefetch(
+            'exams',
+            queryset=Exam.objects.annotate(
+                _q_total=models.Count('questions', distinct=True)
+            ).only('id', 'title', 'duration_minutes'),
+        )
+        qs = ExamSitting.objects.select_related('creator').prefetch_related(exams_prefetch).annotate(
+            _total_students=models.Count('assignments', distinct=True)
+        )
         if user.is_superuser or user.role == User.Role.ADMIN:
-            return ExamSitting.objects.all()
-        return ExamSitting.objects.filter(models.Q(creator=user) | models.Q(creator__isnull=True))
+            return qs
+        return qs.filter(models.Q(creator=user) | models.Q(creator__isnull=True))
 
     def perform_create(self, serializer):
         serializer.save(creator=self.request.user)

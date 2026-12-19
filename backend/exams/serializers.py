@@ -23,9 +23,15 @@ class ExamFolderSerializer(serializers.ModelSerializer):
         return obj.get_full_path()
 
     def get_exam_count(self, obj) -> int:
+        cached = getattr(obj, '_exam_count', None)
+        if cached is not None:
+            return cached
         return obj.exams.count()
 
     def get_children_count(self, obj) -> int:
+        cached = getattr(obj, '_children_count', None)
+        if cached is not None:
+            return cached
         return obj.children.count()
 
     def get_is_owner(self, obj) -> bool:
@@ -124,14 +130,34 @@ class ExamSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         if not request or not request.user or not request.user.is_authenticated:
             return False
-        if obj.creator == request.user:
+        if obj.creator_id == request.user.id:
             return False
-        return obj.is_shared_with_all_teachers or obj.shared_teachers.filter(id=request.user.id).exists()
+        if obj.is_shared_with_all_teachers:
+            return True
+        # Use prefetched shared_teachers when available to avoid per-row DB queries
+        prefetched = getattr(obj, '_prefetched_objects_cache', {})
+        if 'shared_teachers' in prefetched:
+            return any(t.id == request.user.id for t in prefetched['shared_teachers'])
+        return obj.shared_teachers.filter(id=request.user.id).exists()
 
     def get_shared_teachers_count(self, obj) -> int:
+        cached = getattr(obj, '_shared_teachers_count', None)
+        if cached is not None:
+            return cached
+        prefetched = getattr(obj, '_prefetched_objects_cache', {})
+        if 'shared_teachers' in prefetched:
+            return len(prefetched['shared_teachers'])
         return obj.shared_teachers.count()
 
     def get_questions_count(self, obj):
+        total = getattr(obj, '_q_total', None)
+        if total is not None:
+            return {
+                'total': total,
+                'part1': getattr(obj, '_q_part1', 0) or 0,
+                'part2_cs': getattr(obj, '_q_part2_cs', 0) or 0,
+                'part2_ict': getattr(obj, '_q_part2_ict', 0) or 0,
+            }
         return {
             'total': obj.questions.count(),
             'part1': obj.questions.filter(part_type=Question.PartType.PART_I).count(),
@@ -236,6 +262,9 @@ class ExamSittingSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'creator', 'room_code', 'created_at', 'updated_at']
 
     def get_exams_count(self, obj):
+        prefetched = getattr(obj, '_prefetched_objects_cache', {})
+        if 'exams' in prefetched:
+            return len(prefetched['exams'])
         return obj.exams.count()
 
     def get_exams_detail(self, obj):
@@ -243,13 +272,16 @@ class ExamSittingSerializer(serializers.ModelSerializer):
             {
                 'id': e.id,
                 'title': e.title,
-                'questions_count': e.questions.count(),
+                'questions_count': getattr(e, '_q_total', None) if getattr(e, '_q_total', None) is not None else e.questions.count(),
                 'duration_minutes': e.duration_minutes,
             }
             for e in obj.exams.all()
         ]
 
     def get_total_students(self, obj):
+        cached = getattr(obj, '_total_students', None)
+        if cached is not None:
+            return cached
         return obj.assignments.count()
 
     def create(self, validated_data):

@@ -125,7 +125,7 @@ export const LiveActiveStudentsPanel: React.FC<Props> = ({
               <span className="inline-flex h-2 w-2 rounded-full bg-slate-500" />
             </div>
             <p className="text-[11px] text-slate-500">
-              Hệ thống tự động cập nhật mỗi 10 giây khi có học sinh vào phòng thi.
+              Hệ thống tự động cập nhật mỗi 20 giây khi có học sinh vào phòng thi.
             </p>
           </div>
         </div>
@@ -202,7 +202,7 @@ export const LiveActiveStudentsPanel: React.FC<Props> = ({
                     </span>
                   )}
                   <span className="hidden sm:inline text-slate-500">
-                    • Tự động cập nhật mỗi 10s
+                    • Tự động cập nhật mỗi 20s
                   </span>
                 </div>
               </>

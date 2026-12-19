@@ -229,6 +229,7 @@ export interface ExamStartPayload {
   violation_count: number;
 
   max_tab_violations: number;
+  has_sitting?: boolean;
   data: {
     exam: ExamInfo;
     part1_questions: QuestionMasked[];
@@ -513,6 +514,18 @@ export interface LiveActiveSessionsData {
   stale_hidden_count: number;
   exams_summary: LiveActiveExamSummary[];
   sessions: LiveActiveSessionItem[];
+}
+
+export interface TeacherDashboardCounts {
+  exams: number;
+  sittings: number;
+  sessions: number;
+  bank_questions: number;
+  classrooms: number;
+  feedbacks: number;
+  pending_feedbacks: number;
+  users: number;
+  teachers: number;
 }
 
 export interface QuestionAnalyticsItem {

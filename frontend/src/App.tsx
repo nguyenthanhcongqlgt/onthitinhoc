@@ -9,7 +9,15 @@ import { CommandPalette } from './components/common/CommandPalette';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { lazyWithRetry } from './utils/lazyWithRetry';
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      refetchOnWindowFocus: false,
+      staleTime: 60 * 1000,
+      retry: 1,
+    },
+  },
+});
 
 // Lazy load all pages for optimal code splitting & lightning-fast initial load
 const Home = lazyWithRetry(() => import('./pages/Home').then(m => ({ default: m.Home })));

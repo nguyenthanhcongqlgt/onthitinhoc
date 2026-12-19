@@ -11,6 +11,9 @@ class QuestionCategorySerializer(serializers.ModelSerializer):
         read_only_fields = ['created_by', 'created_at', 'updated_at']
 
     def get_question_count(self, obj):
+        cached = getattr(obj, '_question_count', None)
+        if cached is not None:
+            return cached
         return obj.questions.count()
 
 

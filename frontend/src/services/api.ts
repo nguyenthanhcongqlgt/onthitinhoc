@@ -8,6 +8,7 @@ import {
   SystemStats,
   LiveProctorData,
   LiveActiveSessionsData,
+  TeacherDashboardCounts,
   ExamAnalyticsData,
   HsgReportData,
   StudentAnalyticsData,
@@ -449,6 +450,10 @@ export const assessmentApi = {
     const res = await apiClient.get('/assessment/live-active-sessions/', { params });
     return res.data;
   },
+  getDashboardCounts: async (): Promise<TeacherDashboardCounts> => {
+    const res = await apiClient.get('/assessment/dashboard-counts/');
+    return res.data;
+  },
   controlSession: async (sessionId: number, action: 'unlock' | 'add_extra_time' | 'force_submit', extraData?: any) => {
     const res = await apiClient.post(`/assessment/sessions/${sessionId}/control/`, {
       action,
@@ -456,8 +461,9 @@ export const assessmentApi = {
     });
     return res.data;
   },
-  autoSaveDraft: async (sessionId: number, draft: any) => {
-    const res = await apiClient.post(`/assessment/sessions/${sessionId}/auto-save/`, { draft });
+  autoSaveDraft: async (sessionId: number, draft: any, options?: { heartbeatOnly?: boolean }) => {
+    const payload = options?.heartbeatOnly ? { heartbeat_only: true } : { draft };
+    const res = await apiClient.post(`/assessment/sessions/${sessionId}/auto-save/`, payload);
     return res.data;
   },
   getDraft: async (sessionId: number) => {

@@ -71,8 +71,21 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
 
   useEffect(() => {
     fetchLiveProctor();
-    const interval = setInterval(fetchLiveProctor, 8000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        fetchLiveProctor();
+      }
+    }, 15000);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        fetchLiveProctor();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [examId]);
 
   // Đồng hồ tick 1 giây để cập nhật trực tiếp thời gian đã làm / còn lại giữa các lần polling
