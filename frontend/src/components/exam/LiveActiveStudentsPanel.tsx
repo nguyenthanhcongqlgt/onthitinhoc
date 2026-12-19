@@ -125,7 +125,7 @@ export const LiveActiveStudentsPanel: React.FC<Props> = ({
               <span className="inline-flex h-2 w-2 rounded-full bg-slate-500" />
             </div>
             <p className="text-[11px] text-slate-500">
-              Hệ thống tự động cập nhật mỗi 20 giây khi có học sinh vào phòng thi.
+              Hệ thống tự giảm tần suất và tạm nghỉ khi không có thí sinh để tiết kiệm tài nguyên DB.
             </p>
           </div>
         </div>

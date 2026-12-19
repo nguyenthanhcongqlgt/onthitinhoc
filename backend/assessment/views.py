@@ -924,7 +924,10 @@ class StudentAnalyticsView(APIView):
         sessions = ExamSession.objects.filter(
             student=student,
             status__in=[ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]
-        ).select_related('exam').order_by('submit_time')
+        ).select_related('exam').only(
+            'id', 'exam_id', 'total_score', 'submit_time', 'competency_scores',
+            'exam__id', 'exam__title',
+        ).order_by('submit_time')
 
         if not sessions.exists():
             return Response({

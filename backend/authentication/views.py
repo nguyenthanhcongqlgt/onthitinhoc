@@ -90,7 +90,7 @@ class UserManagementListView(generics.ListCreateAPIView):
             from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied("Bạn không có quyền truy cập danh sách người dùng.")
 
-        qs = User.objects.all().order_by('-created_at')
+        qs = User.objects.defer('password', 'two_factor_secret').order_by('-created_at')
         role = self.request.query_params.get('role')
         status_param = self.request.query_params.get('status')
         class_name = self.request.query_params.get('class_name')

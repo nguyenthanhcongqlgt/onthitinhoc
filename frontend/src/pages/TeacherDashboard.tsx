@@ -293,12 +293,36 @@ export const TeacherDashboard: React.FC = () => {
     ]);
   }, [activeTab, fetchCounts, loadTabData]);
 
+  const emptyLiveStreakRef = React.useRef<number>(0);
+  const livePollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const livePollRunnerRef = React.useRef<(() => void) | null>(null);
+
+  const scheduleNextLivePoll = useCallback((fn: () => void) => {
+    if (livePollTimerRef.current) {
+      clearTimeout(livePollTimerRef.current);
+      livePollTimerRef.current = null;
+    }
+    const streak = emptyLiveStreakRef.current;
+    // Stop auto-polling after 10 consecutive empty checks so Neon can auto-suspend
+    if (streak >= 10) return;
+    const delayMs = streak === 0 ? 20000 : streak < 3 ? 60000 : 120000;
+    livePollTimerRef.current = setTimeout(fn, delayMs);
+  }, []);
+
   const fetchLiveActiveSessions = useCallback(async (manual = false) => {
-    if (manual) setIsLiveActiveRefreshing(true);
+    if (manual) {
+      emptyLiveStreakRef.current = 0;
+      setIsLiveActiveRefreshing(true);
+    }
     try {
       const res = await assessmentApi.getLiveActiveSessions();
       setLiveActiveData(res);
       setLiveActiveError('');
+      if ((res?.total_active_sessions ?? 0) > 0) {
+        emptyLiveStreakRef.current = 0;
+      } else {
+        emptyLiveStreakRef.current += 1;
+      }
     } catch (err: any) {
       console.error('Failed to fetch live active sessions:', err);
       setLiveActiveError(err.response?.data?.detail || 'Không thể tải danh sách học sinh đang làm bài.');
@@ -317,25 +341,41 @@ export const TeacherDashboard: React.FC = () => {
   }, [activeTab, loadTabData]);
 
   useEffect(() => {
-    fetchLiveActiveSessions(false);
-    const interval = setInterval(() => {
+    let cancelled = false;
+    const runAndSchedule = async () => {
+      if (cancelled) return;
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-        fetchLiveActiveSessions(false);
+        await fetchLiveActiveSessions(false);
       }
-    }, 20000);
+      if (!cancelled) {
+        scheduleNextLivePoll(runAndSchedule);
+      }
+    };
+
+    livePollRunnerRef.current = runAndSchedule;
+    runAndSchedule();
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        fetchLiveActiveSessions(false);
+        emptyLiveStreakRef.current = 0;
+        livePollRunnerRef.current = runAndSchedule;
+    runAndSchedule();
+      } else if (livePollTimerRef.current) {
+        clearTimeout(livePollTimerRef.current);
+        livePollTimerRef.current = null;
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
-      clearInterval(interval);
+      cancelled = true;
+      if (livePollTimerRef.current) {
+        clearTimeout(livePollTimerRef.current);
+        livePollTimerRef.current = null;
+      }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [fetchLiveActiveSessions]);
+  }, [fetchLiveActiveSessions, scheduleNextLivePoll]);
 
   // Reset exam page when filters change
   useEffect(() => { setExamPage(1); }, [examTypeFilter, ownershipFilter, examSearch, selectedFolderId, examSortBy]);
@@ -725,7 +765,12 @@ export const TeacherDashboard: React.FC = () => {
           isLoading={isLiveActiveLoading}
           isRefreshing={isLiveActiveRefreshing}
           error={liveActiveError}
-          onRefresh={() => fetchLiveActiveSessions(true)}
+          onRefresh={() => {
+            emptyLiveStreakRef.current = 0;
+            fetchLiveActiveSessions(true).then(() => {
+              if (livePollRunnerRef.current) scheduleNextLivePoll(livePollRunnerRef.current);
+            });
+          }}
           onOpenLiveProctor={(examId) => setLiveProctorExamId(examId)}
           onInspectStudent={(student) => setTrackingStudent(student)}
         />

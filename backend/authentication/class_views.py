@@ -28,13 +28,17 @@ class ClassRoomListCreateView(generics.ListCreateAPIView):
         return ClassRoomSerializer
 
     def get_queryset(self):
+        from django.db.models import Count
         user = self.request.user
+        base = ClassRoom.objects.select_related('teacher').annotate(
+            _students_count=Count('students', distinct=True)
+        )
         if user.is_superuser or user.role == User.Role.ADMIN:
-            return ClassRoom.objects.all().select_related('teacher').prefetch_related('students')
+            return base.all()
         elif user.role == User.Role.TEACHER:
-            return ClassRoom.objects.filter(teacher=user).select_related('teacher').prefetch_related('students')
+            return base.filter(teacher=user)
         elif user.role == User.Role.STUDENT:
-            return ClassRoom.objects.filter(students=user).select_related('teacher').prefetch_related('students')
+            return base.filter(students=user)
         return ClassRoom.objects.none()
 
     def perform_create(self, serializer):
@@ -178,7 +182,9 @@ class AvailableStudentsView(APIView):
         search = request.query_params.get('search', '').strip()
         class_name = request.query_params.get('class_name', '').strip()
 
-        qs = User.objects.filter(role=User.Role.STUDENT, status=User.Status.ACTIVE)
+        qs = User.objects.filter(role=User.Role.STUDENT, status=User.Status.ACTIVE).defer(
+            'password', 'two_factor_secret'
+        )
 
         if search:
             qs = qs.filter(

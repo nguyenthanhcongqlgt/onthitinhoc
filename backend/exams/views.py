@@ -174,19 +174,19 @@ class ExamViewSet(viewsets.ModelViewSet):
                     models.Q(assigned_classes__isnull=True)
                 ).distinct()
             else:
-                u_class = user.class_name.strip()
-                all_assigned_exams = base_qs.exclude(assigned_classes__exact='').exclude(assigned_classes__isnull=True)
+                u_class = user.class_name.strip().lower()
+                all_assigned_rows = base_qs.exclude(assigned_classes__exact='').exclude(assigned_classes__isnull=True).values_list('id', 'assigned_classes')
                 open_exams = base_qs.filter(
                     models.Q(assigned_classes__icontains='Toàn trường') |
                     models.Q(assigned_classes__exact='') |
                     models.Q(assigned_classes__isnull=True)
                 )
                 matched_ids = []
-                for exam in all_assigned_exams:
-                    if exam.assigned_classes:
-                        assigned_list = [c.strip().lower() for c in exam.assigned_classes.split(',')]
-                        if u_class.lower() in assigned_list or 'toàn trường' in assigned_list:
-                            matched_ids.append(exam.id)
+                for ex_id, assigned_classes_val in all_assigned_rows:
+                    if assigned_classes_val:
+                        assigned_list = [c.strip().lower() for c in assigned_classes_val.split(',')]
+                        if u_class in assigned_list or 'toàn trường' in assigned_list:
+                            matched_ids.append(ex_id)
                 qs = (open_exams | base_qs.filter(id__in=matched_ids)).distinct()
 
         # Folder filtering (supports subfolders)
@@ -1510,7 +1510,14 @@ class ExamAnalyticsView(APIView):
         all_sessions = ExamSession.objects.filter(
             exam=exam,
             status__in=[ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]
-        ).select_related('student', 'exam').prefetch_related(
+        ).select_related('student', 'exam').defer(
+            'draft_answers',
+            'competency_scores',
+            'student__password',
+            'student__two_factor_secret',
+            'exam__description',
+            'exam__part2_matrix_rules',
+        ).prefetch_related(
             'student__enrolled_classrooms',
             'answers__question__options',
         )
@@ -1614,7 +1621,12 @@ class ExamAnalyticsView(APIView):
             in_prog_qs = ExamSession.objects.filter(
                 exam=exam,
                 status=ExamSession.Status.IN_PROGRESS
-            ).select_related('student').prefetch_related('student__enrolled_classrooms')
+            ).select_related('student').defer(
+                'draft_answers',
+                'competency_scores',
+                'student__password',
+                'student__two_factor_secret',
+            ).prefetch_related('student__enrolled_classrooms')
             if selected_class != 'ALL':
                 in_prog_qs = in_prog_qs.filter(
                     models.Q(student__class_name__iexact=selected_class) |
@@ -1622,6 +1634,13 @@ class ExamAnalyticsView(APIView):
                 ).distinct()
 
             in_prog_map = {s.student_id: s for s in in_prog_qs}
+            pending_stu_ids = [sid for sid in in_prog_map if sid not in submitted_ids_set]
+            attempt_counts_map = dict(
+                ExamSession.objects.filter(exam=exam, student_id__in=pending_stu_ids)
+                .values('student_id')
+                .annotate(c=models.Count('id'))
+                .values_list('student_id', 'c')
+            ) if pending_stu_ids else {}
 
             for stu_id, s in in_prog_map.items():
                 if stu_id in submitted_ids_set:
@@ -1637,7 +1656,7 @@ class ExamAnalyticsView(APIView):
                     "student_class": cls_display,
                     "total_score": None,
                     "percentage": None,
-                    "attempts_count": ExamSession.objects.filter(exam=exam, student_id=stu_id).count(),
+                    "attempts_count": attempt_counts_map.get(stu_id, 1),
                     "status": "IN_PROGRESS",
                     "start_time": s.start_time.strftime('%H:%M:%S %d/%m/%Y') if s.start_time else None,
                     "submit_time": None,
@@ -2174,7 +2193,14 @@ class ExportExamExcelView(APIView):
         sessions = ExamSession.objects.filter(
             exam=exam,
             status__in=['SUBMITTED', 'LOCKED_VIOLATION']
-        ).select_related('student', 'exam').prefetch_related(
+        ).select_related('student', 'exam').defer(
+            'draft_answers',
+            'competency_scores',
+            'student__password',
+            'student__two_factor_secret',
+            'exam__description',
+            'exam__part2_matrix_rules',
+        ).prefetch_related(
             'student__enrolled_classrooms',
             'answers__question__options',
         ).order_by('-total_score')

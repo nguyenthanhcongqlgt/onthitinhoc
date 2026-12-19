@@ -19,6 +19,9 @@ class ClassRoomSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'code', 'teacher', 'created_at', 'updated_at']
 
     def get_students_count(self, obj) -> int:
+        cached = getattr(obj, '_students_count', None)
+        if cached is not None:
+            return cached
         return obj.students.count()
 
 
@@ -40,6 +43,9 @@ class ClassRoomDetailSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'code', 'teacher', 'created_at', 'updated_at']
 
     def get_students_count(self, obj) -> int:
+        cached = getattr(obj, '_students_count', None)
+        if cached is not None:
+            return cached
         return obj.students.count()
 
 
