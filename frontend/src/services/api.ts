@@ -4,7 +4,10 @@ import {
   ExamInfo,
   ExamFolder,
   ExamStartPayload,
+  ExamLobbyData,
   ExamSessionDetail,
+  AwardConfig,
+  ExamScope,
   SystemStats,
   LiveProctorData,
   LiveActiveSessionsData,
@@ -132,6 +135,15 @@ export const authApi = {
     const res = await apiClient.post('/auth/register/', userData);
     return res.data;
   },
+  checkUsernameAvailability: async (params: { username?: string; email?: string; full_name?: string }) => {
+    const res = await apiClient.get('/auth/check-username/', { params });
+    return res.data as {
+      username_available?: boolean;
+      email_available?: boolean;
+      suggested_username?: string;
+      suggestions?: string[];
+    };
+  },
   getProvinces: async (search?: string): Promise<{ count: number; results: ProvinceItem[] }> => {
     const res = await apiClient.get('/auth/provinces/', {
       params: search ? { search } : undefined,
@@ -172,8 +184,19 @@ export const authApi = {
     const res = await apiClient.get('/auth/users/', { params });
     return res.data;
   },
-  bulkImportUsers: async (users: any[]) => {
-    const res = await apiClient.post('/auth/users/bulk-import/', { users });
+  bulkImportUsers: async (
+    payload:
+      | any[]
+      | {
+          users: any[];
+          classroom_id?: number | null;
+          sbd_prefix?: string;
+          default_school?: string;
+          default_province?: string;
+        }
+  ) => {
+    const body = Array.isArray(payload) ? { users: payload } : payload;
+    const res = await apiClient.post('/auth/users/bulk-import/', body);
     return res.data;
   },
   toggleUserStatus: async (userId: number, status: 'ACTIVE' | 'REJECTED' | 'PENDING') => {
@@ -249,10 +272,16 @@ export const examsApi = {
   },
   assignExam: async (examId: number, data: {
     is_assigned: boolean;
+    exam_scope?: ExamScope;
+    participating_schools?: string[];
+    assigned_classroom_ids?: number[];
     assigned_classes?: string;
     assigned_start_time?: string | null;
     assigned_end_time?: string | null;
+    result_release_at?: string | null;
     max_attempts?: number;
+    shuffle_questions?: boolean;
+    shuffle_options?: boolean;
     show_score_after_test?: boolean;
     show_explanation_after_test?: boolean;
     allow_run_code?: boolean;
@@ -263,32 +292,100 @@ export const examsApi = {
     const res = await apiClient.post(`/exams/${examId}/assign/`, data);
     return res.data;
   },
+  releaseResults: async (examId: number, payload: { release: boolean; result_release_at?: string | null }) => {
+    const res = await apiClient.post(`/exams/${examId}/release-results/`, payload);
+    return res.data;
+  },
+  updateAwardConfig: async (examId: number, config: Partial<AwardConfig>) => {
+    const res = await apiClient.patch(`/exams/${examId}/award-config/`, config);
+    return res.data as { award_config: AwardConfig; message?: string };
+  },
   deleteExam: async (examId: number) => {
     const res = await apiClient.delete(`/exams/${examId}/`);
     return res.data;
   },
-  getExamAnalytics: async (examId: number, params?: string): Promise<ExamAnalyticsData> => {
-    const res = await apiClient.get(`/exams/${examId}/analytics/${params || ''}`);
+  getExamAnalytics: async (
+    examId: number,
+    params?:
+      | string
+      | {
+          class_name?: string;
+          school?: string;
+          award_scope?: 'ALL' | 'FILTERED';
+          pct_first?: number;
+          pct_second?: number;
+          pct_third?: number;
+          pct_honorable?: number;
+          min_score?: number;
+        }
+  ): Promise<ExamAnalyticsData> => {
+    if (typeof params === 'string') {
+      const res = await apiClient.get(`/exams/${examId}/analytics/${params}`);
+      return res.data;
+    }
+    const res = await apiClient.get(`/exams/${examId}/analytics/`, { params });
     return res.data;
   },
   remindStudents: async (examId: number): Promise<RemindStudentsResponse> => {
     const res = await apiClient.post(`/exams/${examId}/remind-students/`);
     return res.data;
   },
-  exportExcel: async (examId: number) => {
+  exportExcel: async (
+    examId: number,
+    params?: {
+      school?: string;
+      class_name?: string;
+      mode?: 'full' | 'absent_only';
+      pct_first?: number;
+      pct_second?: number;
+      pct_third?: number;
+      pct_honorable?: number;
+      min_score?: number;
+    }
+  ) => {
     const res = await apiClient.get(`/exams/${examId}/export-excel/`, {
+      params,
       responseType: 'blob',
     });
     return res.data;
   },
-  getHsgReport: async (examId: number, className?: string): Promise<HsgReportData> => {
-    const query = className && className !== 'ALL' ? `?class_name=${encodeURIComponent(className)}` : '';
-    const res = await apiClient.get(`/exams/${examId}/hsg-report/${query}`);
+  getHsgReport: async (
+    examId: number,
+    className?: string,
+    extraParams?: {
+      school?: string;
+      award_scope?: 'ALL' | 'FILTERED';
+      pct_first?: number;
+      pct_second?: number;
+      pct_third?: number;
+      pct_honorable?: number;
+      min_score?: number;
+    }
+  ): Promise<HsgReportData> => {
+    const params: Record<string, any> = { ...(extraParams || {}) };
+    if (className && className !== 'ALL') params.class_name = className;
+    if (params.school === 'ALL') delete params.school;
+    const res = await apiClient.get(`/exams/${examId}/hsg-report/`, { params });
     return res.data;
   },
-  exportHsgExcel: async (examId: number, className?: string) => {
-    const query = className && className !== 'ALL' ? `?class_name=${encodeURIComponent(className)}` : '';
-    const res = await apiClient.get(`/exams/${examId}/export-hsg-excel/${query}`, {
+  exportHsgExcel: async (
+    examId: number,
+    className?: string,
+    extraParams?: {
+      school?: string;
+      award_scope?: 'ALL' | 'FILTERED';
+      pct_first?: number;
+      pct_second?: number;
+      pct_third?: number;
+      pct_honorable?: number;
+      min_score?: number;
+    }
+  ) => {
+    const params: Record<string, any> = { ...(extraParams || {}) };
+    if (className && className !== 'ALL') params.class_name = className;
+    if (params.school === 'ALL') delete params.school;
+    const res = await apiClient.get(`/exams/${examId}/export-hsg-excel/`, {
+      params,
       responseType: 'blob',
     });
     return res.data;
@@ -426,8 +523,43 @@ export const sittingsApi = {
     const res = await apiClient.post(`/sittings/${id}/deactivate/`);
     return res.data;
   },
-  results: async (id: number) => {
-    const res = await apiClient.get(`/sittings/${id}/results/`);
+  results: async (
+    id: number,
+    params?: {
+      school?: string;
+      class_name?: string;
+      exam_id?: string | number;
+      pct_first?: number;
+      pct_second?: number;
+      pct_third?: number;
+      pct_honorable?: number;
+      min_score?: number;
+    }
+  ) => {
+    const res = await apiClient.get(`/sittings/${id}/results/`, { params });
+    return res.data;
+  },
+  releaseResults: async (id: number, payload: { release: boolean; result_release_at?: string | null }) => {
+    const res = await apiClient.post(`/sittings/${id}/release-results/`, payload);
+    return res.data;
+  },
+  exportExcel: async (
+    id: number,
+    params?: {
+      school?: string;
+      class_name?: string;
+      exam_id?: string | number;
+      pct_first?: number;
+      pct_second?: number;
+      pct_third?: number;
+      pct_honorable?: number;
+      min_score?: number;
+    }
+  ) => {
+    const res = await apiClient.get(`/sittings/${id}/export-excel/`, {
+      params,
+      responseType: 'blob',
+    });
     return res.data;
   },
   createBroadcast: async (id: number, message: string) => {
@@ -476,6 +608,10 @@ export const assessmentApi = {
   },
   getStudentExamTracking: async (studentId: number): Promise<StudentExamTrackingData> => {
     const res = await apiClient.get(`/assessment/students/${studentId}/exam-tracking/`);
+    return res.data;
+  },
+  getExamLobby: async (examId: number): Promise<ExamLobbyData> => {
+    const res = await apiClient.get(`/assessment/exams/${examId}/lobby/`);
     return res.data;
   },
   startExam: async (examId: number): Promise<ExamStartPayload> => {

@@ -1,6 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { examsApi } from '../../services/api';
-import { HsgReportData, QuestionStudentSubitem } from '../../types';
+import {
+  HsgReportData,
+  QuestionStudentSubitem,
+  AwardConfig,
+  SchoolMedalTallyItem,
+} from '../../types';
 import { toast } from 'sonner';
 import {
   Award,
@@ -12,24 +17,67 @@ import {
   Layers,
   AlertTriangle,
   TrendingUp,
+  SlidersHorizontal,
+  Save,
+  Trophy,
+  Building2,
 } from 'lucide-react';
 
 interface Props {
   examId: number;
   selectedClass: string;
+  selectedSchool?: string;
+  canControl?: boolean;
   onSelectStudent: (studentId: number, studentName: string) => void;
 }
+
+const DEFAULT_AWARD_CFG: AwardConfig = {
+  pct_first: 5,
+  pct_second: 15,
+  pct_third: 20,
+  pct_honorable: 20,
+  min_score: 0,
+};
+
+const AWARD_BADGE_META: Record<string, { label: string; className: string }> = {
+  FIRST: {
+    label: 'Giải Nhất',
+    className: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+  },
+  SECOND: {
+    label: 'Giải Nhì',
+    className: 'bg-slate-300/20 text-slate-200 border-slate-400/40',
+  },
+  THIRD: {
+    label: 'Giải Ba',
+    className: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
+  },
+  HONORABLE: {
+    label: 'Khuyến khích',
+    className: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+  },
+  NONE: {
+    label: '—',
+    className: 'bg-slate-800/60 text-slate-500 border-slate-700/50',
+  },
+};
 
 export const HsgReportPanel: React.FC<Props> = ({
   examId,
   selectedClass,
+  selectedSchool = 'ALL',
+  canControl = true,
   onSelectStudent,
 }) => {
   const [report, setReport] = useState<HsgReportData | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [isSavingAwardCfg, setIsSavingAwardCfg] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
   const [subSection, setSubSection] = useState<'SUMMARY' | 'PART1' | 'PART2' | 'GAPS'>('SUMMARY');
+  const [awardConfig, setAwardConfig] = useState<AwardConfig>(DEFAULT_AWARD_CFG);
+  const [awardScope, setAwardScope] = useState<'ALL' | 'FILTERED'>('ALL');
+  const [showAwardConfig, setShowAwardConfig] = useState<boolean>(true);
   const [hoveredP2Cell, setHoveredP2Cell] = useState<{
     top: number;
     left: number;
@@ -78,8 +126,20 @@ export const HsgReportPanel: React.FC<Props> = ({
       setIsLoading(true);
       setError('');
       try {
-        const res = await examsApi.getHsgReport(examId, selectedClass);
+        const res = await examsApi.getHsgReport(examId, selectedClass, {
+          school: selectedSchool,
+          award_scope: awardScope,
+        });
         setReport(res);
+        if (res.award_config) {
+          setAwardConfig({
+            pct_first: Number(res.award_config.pct_first ?? 5),
+            pct_second: Number(res.award_config.pct_second ?? 15),
+            pct_third: Number(res.award_config.pct_third ?? 20),
+            pct_honorable: Number(res.award_config.pct_honorable ?? 20),
+            min_score: Number(res.award_config.min_score ?? 0),
+          });
+        }
       } catch (err: any) {
         setError(err.response?.data?.detail || 'Không thể tải báo cáo đội tuyển HSG.');
       } finally {
@@ -87,12 +147,35 @@ export const HsgReportPanel: React.FC<Props> = ({
       }
     };
     loadHsgReport();
-  }, [examId, selectedClass]);
+  }, [examId, selectedClass, selectedSchool, awardScope]);
+
+  const handleSaveAwardConfig = async () => {
+    setIsSavingAwardCfg(true);
+    try {
+      const res = await examsApi.updateAwardConfig(examId, awardConfig);
+      if (res?.award_config) {
+        setAwardConfig(res.award_config);
+      }
+      toast.success('Đã lưu tỷ lệ % xét giải HSG làm mặc định cho đề thi này!');
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || 'Không thể lưu cấu hình tỷ lệ % xét giải.');
+    } finally {
+      setIsSavingAwardCfg(false);
+    }
+  };
 
   const handleExportHsgExcel = async () => {
     setIsExporting(true);
     try {
-      const blob = await examsApi.exportHsgExcel(examId, selectedClass);
+      const blob = await examsApi.exportHsgExcel(examId, selectedClass, {
+        school: selectedSchool,
+        award_scope: awardScope,
+        pct_first: awardConfig.pct_first,
+        pct_second: awardConfig.pct_second,
+        pct_third: awardConfig.pct_third,
+        pct_honorable: awardConfig.pct_honorable,
+        min_score: awardConfig.min_score,
+      });
       const url = window.URL.createObjectURL(new Blob([blob]));
       const link = document.createElement('a');
       link.href = url;
@@ -101,13 +184,177 @@ export const HsgReportPanel: React.FC<Props> = ({
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
-      toast.success('Đã xuất file Excel Báo cáo HSG (4 sheet chi tiết)!');
+      toast.success('Đã xuất file Excel Báo cáo HSG (5 sheet gồm Xét giải & Trường)!');
     } catch {
       toast.error('Xuất báo cáo Excel HSG thất bại.');
     } finally {
       setIsExporting(false);
     }
   };
+
+  // Live recalculation matching backend compute_hsg_awards 1:1
+  const liveAwardComputation = useMemo(() => {
+    const rawStudents = report?.student_summaries || [];
+    const n = rawStudents.length;
+    const p1 = Math.max(0, Math.min(100, Number(awardConfig.pct_first) || 0));
+    const p2 = Math.max(0, Math.min(100, Number(awardConfig.pct_second) || 0));
+    const p3 = Math.max(0, Math.min(100, Number(awardConfig.pct_third) || 0));
+    const p4 = Math.max(0, Math.min(100, Number(awardConfig.pct_honorable) || 0));
+    const minScore = Math.max(0, Number(awardConfig.min_score) || 0);
+    const totalPctConfig = Number((p1 + p2 + p3 + p4).toFixed(2));
+
+    const q = (cumPct: number) => Math.floor((n * cumPct) / 100 + 0.5);
+    const q1 = p1 > 0 ? q(p1) : 0;
+    const q2 = p2 > 0 ? q(p1 + p2) : q1;
+    const q3 = p3 > 0 ? q(p1 + p2 + p3) : q2;
+    const q4 = p4 > 0 ? q(p1 + p2 + p3 + p4) : q3;
+
+    const ranked = [...rawStudents].sort((a, b) => {
+      const diff = (Number(b.total_score) || 0) - (Number(a.total_score) || 0);
+      if (Math.abs(diff) > 1e-6) return diff;
+      return (a.student_name || '').toLowerCase().localeCompare((b.student_name || '').toLowerCase());
+    });
+
+    let lastScore: number | null = null;
+    let lastRank = 0;
+    const counts = { first: 0, second: 0, third: 0, honorable: 0 };
+    const codeByStudentId = new Map<number, { code: string; label: string }>();
+
+    ranked.forEach((st, idx) => {
+      const sc = Number(st.total_score) || 0;
+      let rank = idx + 1;
+      if (lastScore === null || Math.abs(sc - lastScore) > 1e-6) {
+        lastScore = sc;
+        lastRank = rank;
+      } else {
+        rank = lastRank;
+      }
+
+      let code = 'NONE';
+      if (sc <= 0 || sc + 1e-6 < minScore) {
+        code = 'NONE';
+      } else if (p1 > 0 && rank <= q1) {
+        code = 'FIRST';
+        counts.first += 1;
+      } else if (p2 > 0 && rank <= q2) {
+        code = 'SECOND';
+        counts.second += 1;
+      } else if (p3 > 0 && rank <= q3) {
+        code = 'THIRD';
+        counts.third += 1;
+      } else if (p4 > 0 && rank <= q4) {
+        code = 'HONORABLE';
+        counts.honorable += 1;
+      }
+      codeByStudentId.set(st.student_id, {
+        code,
+        label: AWARD_BADGE_META[code]?.label || '—',
+      });
+    });
+
+    const updatedStudents = rawStudents.map((st) => {
+      const aw = codeByStudentId.get(st.student_id);
+      return {
+        ...st,
+        award_code: aw?.code || st.award_code || 'NONE',
+        award_label: aw?.label || st.award_label || '—',
+      };
+    });
+
+    const schoolMap = new Map<string, {
+      school_name: string;
+      student_count: number;
+      scores: number[];
+      first_count: number;
+      second_count: number;
+      third_count: number;
+      honorable_count: number;
+    }>();
+
+    const normalizeSchoolKey = (raw: string) => {
+      const s = (raw || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/Đ/g, 'D')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim();
+      return s.startsWith('truong ') ? s.slice(7).trim() : s;
+    };
+
+    const pickBetterSchoolName = (curr: string, cand: string) => {
+      const cClean = cand.trim().replace(/^trường\s+/i, '').trim() || cand.trim();
+      if (!curr) return cClean;
+      const currHasUni = /[^\x00-\x7F]/.test(curr);
+      const candHasUni = /[^\x00-\x7F]/.test(cClean);
+      if (candHasUni && !currHasUni) return cClean;
+      if (cClean.length < curr.length && candHasUni === currHasUni) return cClean;
+      return curr;
+    };
+
+    updatedStudents.forEach((st) => {
+      const sn = (st.school_name || 'THPT Quất Lâm').trim();
+      const skey = normalizeSchoolKey(sn) || 'chua ro truong';
+      const entry = schoolMap.get(skey) || {
+        school_name: pickBetterSchoolName('', sn),
+        student_count: 0,
+        scores: [],
+        first_count: 0,
+        second_count: 0,
+        third_count: 0,
+        honorable_count: 0,
+      };
+      entry.school_name = pickBetterSchoolName(entry.school_name, sn);
+      entry.student_count += 1;
+      entry.scores.push(Number(st.total_score) || 0);
+      if (st.award_code === 'FIRST') entry.first_count += 1;
+      else if (st.award_code === 'SECOND') entry.second_count += 1;
+      else if (st.award_code === 'THIRD') entry.third_count += 1;
+      else if (st.award_code === 'HONORABLE') entry.honorable_count += 1;
+      schoolMap.set(skey, entry);
+    });
+
+    const schoolMedalTally: SchoolMedalTallyItem[] = Array.from(schoolMap.values())
+      .map((e) => {
+        const totAw = e.first_count + e.second_count + e.third_count + e.honorable_count;
+        return {
+          school_name: e.school_name,
+          student_count: e.student_count,
+          avg_score: e.student_count ? Number((e.scores.reduce((a, b) => a + b, 0) / e.student_count).toFixed(2)) : 0,
+          highest_score: e.scores.length ? Number(Math.max(...e.scores).toFixed(2)) : 0,
+          first_count: e.first_count,
+          second_count: e.second_count,
+          third_count: e.third_count,
+          honorable_count: e.honorable_count,
+          total_awards: totAw,
+          award_rate: e.student_count ? Number(((totAw / e.student_count) * 100).toFixed(1)) : 0,
+        };
+      })
+      .sort(
+        (a, b) =>
+          b.first_count - a.first_count ||
+          b.second_count - a.second_count ||
+          b.third_count - a.third_count ||
+          b.honorable_count - a.honorable_count ||
+          b.avg_score - a.avg_score
+      );
+
+    const totalAwards = counts.first + counts.second + counts.third + counts.honorable;
+    return {
+      students: updatedStudents,
+      totalPctConfig,
+      totalAwards,
+      counts,
+      quotas: {
+        first: q1,
+        second: p2 > 0 ? Math.max(0, q2 - q1) : 0,
+        third: p3 > 0 ? Math.max(0, q3 - q2) : 0,
+        honorable: p4 > 0 ? Math.max(0, q4 - q3) : 0,
+      },
+      schoolMedalTally,
+    };
+  }, [report, awardConfig]);
 
   if (isLoading) {
     return (
@@ -135,7 +382,14 @@ export const HsgReportPanel: React.FC<Props> = ({
     );
   }
 
-  const students = report.student_summaries;
+  const students = liveAwardComputation.students;
+  const updatePctField = (key: keyof AwardConfig, rawVal: string) => {
+    const num = parseFloat(rawVal);
+    setAwardConfig((prev) => ({
+      ...prev,
+      [key]: Number.isFinite(num) ? Math.max(0, Math.min(100, num)) : 0,
+    }));
+  };
 
   return (
     <div className="space-y-5">
@@ -144,19 +398,264 @@ export const HsgReportPanel: React.FC<Props> = ({
         <div>
           <div className="flex items-center gap-2 text-indigo-300 text-xs font-bold uppercase tracking-wider mb-1">
             <Award className="h-4 w-4 text-amber-400" />
-            Báo cáo Thống kê Chuyên sâu Đội tuyển HSG ({report.student_count} thí sinh)
+            Báo cáo Thống kê Chuyên sâu & Xét giải HSG ({report.student_count} thí sinh)
           </div>
           <p className="text-xs text-slate-300">{report.scoring_rule_text}</p>
         </div>
-        <button
-          onClick={handleExportHsgExcel}
-          disabled={isExporting}
-          className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2.5 text-xs font-bold text-white shadow-lg transition-all shrink-0"
-        >
-          <FileSpreadsheet className="h-4 w-4" />
-          {isExporting ? 'Đang tạo Excel...' : 'Xuất Báo cáo HSG (.xlsx)'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowAwardConfig((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-3.5 py-2.5 text-xs font-bold text-amber-200 transition-all cursor-pointer"
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            Cấu hình % Xét giải
+          </button>
+          <button
+            onClick={handleExportHsgExcel}
+            disabled={isExporting}
+            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2.5 text-xs font-bold text-white shadow-lg transition-all cursor-pointer"
+          >
+            <FileSpreadsheet className="h-4 w-4" />
+            {isExporting ? 'Đang tạo Excel...' : 'Xuất Báo cáo HSG (.xlsx)'}
+          </button>
+        </div>
       </div>
+
+      {/* Adjustable HSG Award % Configuration Panel */}
+      {showAwardConfig && (
+        <div className="rounded-2xl border border-amber-500/30 bg-slate-900/90 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-2">
+                <Trophy className="h-4 w-4" />
+                Cấu hình Xét giải HSG (Tùy chỉnh tỷ lệ % từng loại giải)
+              </h3>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Điều chỉnh tỷ lệ % để xem kết quả giải thưởng & bảng tổng sắp trường cập nhật tức thì. Đồng điểm sẽ cùng hạng và cùng nhận giải.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  setAwardConfig((prev) => ({
+                    ...prev,
+                    pct_first: 5,
+                    pct_second: 15,
+                    pct_third: 20,
+                    pct_honorable: 20,
+                  }))
+                }
+                className="rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-[10px] font-semibold text-slate-200 cursor-pointer"
+              >
+                Chuẩn 60% (5-15-20-20)
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setAwardConfig((prev) => ({
+                    ...prev,
+                    pct_first: 5,
+                    pct_second: 10,
+                    pct_third: 15,
+                    pct_honorable: 20,
+                  }))
+                }
+                className="rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-[10px] font-semibold text-slate-200 cursor-pointer"
+              >
+                Chuẩn 50% (5-10-15-20)
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+            <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 p-2.5">
+              <label className="block text-[10px] font-bold text-amber-300 mb-1">% Giải Nhất</label>
+              <input
+                type="number"
+                step="0.5"
+                min={0}
+                max={100}
+                value={awardConfig.pct_first}
+                onChange={(e) => updatePctField('pct_first', e.target.value)}
+                className="w-full rounded-lg border border-amber-500/40 bg-slate-950 px-2.5 py-1.5 font-mono text-sm font-bold text-amber-200 focus:border-amber-400 focus:outline-none"
+              />
+              <div className="text-[10px] text-amber-300/80 mt-1">
+                Đạt: <strong>{liveAwardComputation.counts.first}</strong> (chỉ tiêu {liveAwardComputation.quotas.first})
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-500/30 bg-slate-800/30 p-2.5">
+              <label className="block text-[10px] font-bold text-slate-200 mb-1">% Giải Nhì</label>
+              <input
+                type="number"
+                step="0.5"
+                min={0}
+                max={100}
+                value={awardConfig.pct_second}
+                onChange={(e) => updatePctField('pct_second', e.target.value)}
+                className="w-full rounded-lg border border-slate-600 bg-slate-950 px-2.5 py-1.5 font-mono text-sm font-bold text-slate-100 focus:border-slate-400 focus:outline-none"
+              />
+              <div className="text-[10px] text-slate-300 mt-1">
+                Đạt: <strong>{liveAwardComputation.counts.second}</strong> (chỉ tiêu {liveAwardComputation.quotas.second})
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-orange-500/30 bg-orange-950/20 p-2.5">
+              <label className="block text-[10px] font-bold text-orange-300 mb-1">% Giải Ba</label>
+              <input
+                type="number"
+                step="0.5"
+                min={0}
+                max={100}
+                value={awardConfig.pct_third}
+                onChange={(e) => updatePctField('pct_third', e.target.value)}
+                className="w-full rounded-lg border border-orange-500/40 bg-slate-950 px-2.5 py-1.5 font-mono text-sm font-bold text-orange-200 focus:border-orange-400 focus:outline-none"
+              />
+              <div className="text-[10px] text-orange-300/80 mt-1">
+                Đạt: <strong>{liveAwardComputation.counts.third}</strong> (chỉ tiêu {liveAwardComputation.quotas.third})
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-sky-500/30 bg-sky-950/20 p-2.5">
+              <label className="block text-[10px] font-bold text-sky-300 mb-1">% Khuyến khích</label>
+              <input
+                type="number"
+                step="0.5"
+                min={0}
+                max={100}
+                value={awardConfig.pct_honorable}
+                onChange={(e) => updatePctField('pct_honorable', e.target.value)}
+                className="w-full rounded-lg border border-sky-500/40 bg-slate-950 px-2.5 py-1.5 font-mono text-sm font-bold text-sky-200 focus:border-sky-400 focus:outline-none"
+              />
+              <div className="text-[10px] text-sky-300/80 mt-1">
+                Đạt: <strong>{liveAwardComputation.counts.honorable}</strong> (chỉ tiêu {liveAwardComputation.quotas.honorable})
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-2.5">
+              <label className="block text-[10px] font-bold text-slate-300 mb-1">Điểm sàn xét giải</label>
+              <input
+                type="number"
+                step="0.5"
+                min={0}
+                max={report.max_scales?.total || 100}
+                value={awardConfig.min_score}
+                onChange={(e) => updatePctField('min_score', e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-sm font-bold text-white focus:border-blue-400 focus:outline-none"
+              />
+              <div className="text-[10px] text-slate-400 mt-1">
+                Thang: {report.max_scales?.total || 20}đ
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-2.5 flex flex-col justify-between">
+              <div>
+                <div className="text-[10px] font-bold text-emerald-300">Tổng tỷ lệ % giải</div>
+                <div
+                  className={`text-lg font-black font-mono ${
+                    liveAwardComputation.totalPctConfig > 100 ? 'text-rose-400' : 'text-emerald-300'
+                  }`}
+                >
+                  {liveAwardComputation.totalPctConfig}%
+                </div>
+              </div>
+              <div className="text-[10px] text-emerald-200/80">
+                Tổng đạt: <strong>{liveAwardComputation.totalAwards}/{report.student_count}</strong> TS
+              </div>
+            </div>
+          </div>
+
+          {liveAwardComputation.totalPctConfig > 100 && (
+            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-300 flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>Cảnh báo: Tổng tỷ lệ % các loại giải đang vượt quá 100% ({liveAwardComputation.totalPctConfig}%).</span>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="inline-flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setAwardScope('ALL')}
+                className={`px-3 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
+                  awardScope === 'ALL' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Xét chung toàn kỳ thi
+              </button>
+              <button
+                type="button"
+                onClick={() => setAwardScope('FILTERED')}
+                className={`px-3 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
+                  awardScope === 'FILTERED' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Xét riêng trường/lớp đang lọc
+              </button>
+            </div>
+
+            {canControl && (
+              <button
+                type="button"
+                onClick={handleSaveAwardConfig}
+                disabled={isSavingAwardCfg}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 px-4 py-2 text-xs font-bold text-white shadow cursor-pointer"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {isSavingAwardCfg ? 'Đang lưu...' : 'Lưu cấu hình % cho đề này'}
+              </button>
+            )}
+          </div>
+
+          {/* School Medal Tally Table */}
+          {liveAwardComputation.schoolMedalTally.length > 0 && (
+            <div className="pt-2 border-t border-slate-800">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-2 flex items-center gap-1.5">
+                <Building2 className="h-3.5 w-3.5 text-indigo-400" />
+                Bảng Tổng sắp Giải thưởng theo Trường
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-800 text-[10px] uppercase text-slate-400">
+                      <th className="py-2 pr-2">Hạng</th>
+                      <th className="py-2 pr-3">Đơn vị / Trường</th>
+                      <th className="py-2 text-center">Số TS</th>
+                      <th className="py-2 text-center">Điểm TB</th>
+                      <th className="py-2 text-center">Cao nhất</th>
+                      <th className="py-2 text-center text-amber-300">Nhất</th>
+                      <th className="py-2 text-center text-slate-200">Nhì</th>
+                      <th className="py-2 text-center text-orange-300">Ba</th>
+                      <th className="py-2 text-center text-sky-300">KK</th>
+                      <th className="py-2 text-center text-emerald-300">Tổng giải</th>
+                      <th className="py-2 text-center">Tỷ lệ đạt giải</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60 text-slate-200">
+                    {liveAwardComputation.schoolMedalTally.map((sc, idx) => (
+                      <tr key={sc.school_name} className="hover:bg-slate-800/40">
+                        <td className="py-2 pr-2 font-mono text-slate-400">#{idx + 1}</td>
+                        <td className="py-2 pr-3 font-semibold text-white">{sc.school_name}</td>
+                        <td className="py-2 text-center">{sc.student_count}</td>
+                        <td className="py-2 text-center font-mono text-blue-300">{sc.avg_score.toFixed(2)}</td>
+                        <td className="py-2 text-center font-mono text-emerald-300">{sc.highest_score.toFixed(2)}</td>
+                        <td className="py-2 text-center font-bold text-amber-300">{sc.first_count}</td>
+                        <td className="py-2 text-center font-bold text-slate-200">{sc.second_count}</td>
+                        <td className="py-2 text-center font-bold text-orange-300">{sc.third_count}</td>
+                        <td className="py-2 text-center font-bold text-sky-300">{sc.honorable_count}</td>
+                        <td className="py-2 text-center font-black text-emerald-300">{sc.total_awards}</td>
+                        <td className="py-2 text-center font-mono">{sc.award_rate}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Sub-navigation Tabs */}
       <div className="flex flex-wrap items-center gap-2 bg-slate-900/80 p-1.5 rounded-xl border border-slate-800">
@@ -209,7 +708,9 @@ export const HsgReportPanel: React.FC<Props> = ({
                 <thead>
                   <tr className="border-b border-slate-800 text-slate-400 text-[10px] uppercase">
                     <th className="pb-2.5 pr-2">STT</th>
+                    <th className="pb-2.5 pr-2">SBD</th>
                     <th className="pb-2.5 pr-3">Học sinh</th>
+                    <th className="pb-2.5 pr-3">Trường</th>
                     <th className="pb-2.5 text-center">Đúng P.I</th>
                     <th className="pb-2.5 text-center">Sai P.I</th>
                     <th className="pb-2.5 text-center">Tỷ lệ P.I</th>
@@ -221,7 +722,9 @@ export const HsgReportPanel: React.FC<Props> = ({
                     <th className="pb-2.5 text-center">Điểm P.II</th>
                     <th className="pb-2.5 text-center">Tổng điểm</th>
                     <th className="pb-2.5 text-center">Kết luận nhánh</th>
-                    <th className="pb-2.5 text-center">Hạng</th>
+                    <th className="pb-2.5 text-center">Hạng cụm</th>
+                    <th className="pb-2.5 text-center">Hạng trường</th>
+                    <th className="pb-2.5 text-center">Giải thưởng</th>
                     <th className="pb-2.5 pl-3">Ghi chú đánh giá</th>
                   </tr>
                 </thead>
@@ -259,15 +762,21 @@ export const HsgReportPanel: React.FC<Props> = ({
                     return (
                     <tr key={st.student_id} className="hover:bg-slate-800/40">
                       <td className="py-2.5 pr-2 font-mono text-slate-400">{st.stt}</td>
+                      <td className="py-2.5 pr-2 font-mono text-[11px] text-indigo-300 whitespace-nowrap">
+                        {st.student_code || '—'}
+                      </td>
                       <td className="py-2.5 pr-3 font-semibold">
                         <button
                           type="button"
                           onClick={() => onSelectStudent(st.student_id, st.student_name)}
-                          className="text-white hover:text-blue-400 hover:underline text-left"
+                          className="text-white hover:text-blue-400 hover:underline text-left cursor-pointer"
                         >
                           {st.student_name}
                         </button>
                         <div className="text-[10px] text-slate-500">{st.class_name}</div>
+                      </td>
+                      <td className="py-2.5 pr-3 text-[11px] text-slate-300 whitespace-nowrap">
+                        {st.school_name || 'THPT Quất Lâm'}
                       </td>
                       <td className="py-2.5 text-center font-semibold text-emerald-300">{st.p1_correct}/{st.p1_total}</td>
                       <td className="py-2.5 text-center text-rose-300">{st.p1_wrong}</td>
@@ -296,7 +805,24 @@ export const HsgReportPanel: React.FC<Props> = ({
                         </span>
                       </td>
                       <td className="py-2.5 text-center">
-                        <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-bold">#{st.rank}</span>
+                        <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-bold">
+                          #{st.rank_overall ?? st.rank}
+                        </span>
+                      </td>
+                      <td className="py-2.5 text-center">
+                        <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 font-semibold">
+                          #{st.rank_in_school ?? st.rank}
+                        </span>
+                      </td>
+                      <td className="py-2.5 text-center whitespace-nowrap">
+                        {(() => {
+                          const meta = AWARD_BADGE_META[st.award_code || 'NONE'] || AWARD_BADGE_META.NONE;
+                          return (
+                            <span className={`inline-block px-2 py-0.5 rounded-lg border text-[10px] font-bold ${meta.className}`}>
+                              {meta.label}
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="py-2.5 pl-3 text-slate-300 max-w-xs">{st.note}</td>
                     </tr>

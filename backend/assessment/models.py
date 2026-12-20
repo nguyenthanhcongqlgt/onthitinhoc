@@ -213,3 +213,31 @@ class ExamBroadcast(models.Model):
     def __str__(self):
         return f"Broadcast for Session {self.sitting_id}"
 
+
+class ProctorActionLog(models.Model):
+    """Nhật ký tác động coi thi (mở khóa, cộng giờ, thu bài, công bố/đóng băng điểm)."""
+    session = models.ForeignKey(
+        ExamSession,
+        on_delete=models.CASCADE,
+        related_name='proctor_logs',
+        verbose_name='Phiên thi'
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name='proctor_actions',
+        verbose_name='Người thực hiện'
+    )
+    action_type = models.CharField(max_length=30, verbose_name='Loại thao tác')
+    details = models.CharField(max_length=255, blank=True, verbose_name='Chi tiết / Lý do')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='Thời gian')
+
+    class Meta:
+        verbose_name = 'Nhật ký coi thi'
+        verbose_name_plural = 'Nhật ký coi thi'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.action_type} - Session {self.session_id} by {self.actor_id}"
+

@@ -20,6 +20,7 @@ import {
   Sparkles,
   Flag,
   Lock,
+  Clock,
   EyeOff,
 } from 'lucide-react';
 import {
@@ -178,6 +179,20 @@ export const ExamResult: React.FC = () => {
               <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
                 Giáo viên đã cấu hình giữ bí mật điểm số cho kỳ thi này. Điểm số và xếp hạng của bạn sẽ được Thầy/Cô công bố sau khi toàn bộ các lớp hoàn thành bài thi.
               </p>
+              {session.result_release_at && (
+                <div className="inline-flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-xs font-bold text-amber-200">
+                  <Clock className="h-4 w-4 text-amber-400 shrink-0" />
+                  <span>
+                    Thời gian công bố dự kiến:{' '}
+                    {(() => {
+                      const d = new Date(session.result_release_at);
+                      if (isNaN(d.getTime())) return session.result_release_at;
+                      const pad = (n: number) => String(n).padStart(2, '0');
+                      return `${pad(d.getHours())}:${pad(d.getMinutes())} ngày ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+                    })()}
+                  </span>
+                </div>
+              )}
               <div className="inline-flex flex-wrap items-center justify-center gap-2 rounded-lg bg-slate-900 border border-slate-800 px-3 py-1.5 text-xs text-slate-300 font-semibold">
                 <span>Trạng thái: </span>
                 <strong className="text-emerald-400">{session.status_display}</strong>

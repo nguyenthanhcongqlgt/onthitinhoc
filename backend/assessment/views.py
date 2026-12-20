@@ -6,7 +6,7 @@ from django.utils import timezone
 from authentication.models import User
 from exams.models import Exam, Question
 from exams.services import ExamSecurityService
-from .models import ExamSession, StudentAnswer, ViolationLog, ExamBroadcast
+from .models import ExamSession, StudentAnswer, ViolationLog, ExamBroadcast, ProctorActionLog
 from .matrix_engine import ScoringMatrixEngine
 from .serializers import (
     ExamSessionSerializer,
@@ -69,36 +69,127 @@ def _resolve_submission_branch(session, part2_submissions, requested_branch=None
 
     return ExamSession.BranchSelected.NONE
 
+class ExamLobbyView(APIView):
+    """
+    Phòng chờ trực tuyến (Pre-Exam Lobby):
+    Trả về thông tin thí sinh, cấu trúc đề thi, đồng hồ đếm ngược tới giờ mở đề
+    và trạng thái phiên thi đang dở (KHÔNG tạo ExamSession mới).
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, exam_id):
+        from exams.access_policy import is_student_eligible_for_exam, get_active_sitting_assignment
+
+        exam = get_object_or_404(Exam.objects.select_related('creator'), id=exam_id, is_active=True)
+        user = request.user
+        now = timezone.now()
+
+        active_assign = get_active_sitting_assignment(user, exam) if user.role == User.Role.STUDENT else None
+        active_sitting = active_assign.sitting if active_assign else None
+
+        eff_start = active_sitting.start_time if active_sitting else exam.assigned_start_time
+        eff_end = active_sitting.end_time if active_sitting else exam.assigned_end_time
+        eff_max_attempts = active_sitting.max_attempts if active_sitting else exam.max_attempts
+        eff_allow_run_code = active_sitting.allow_run_code if active_sitting else exam.allow_run_code
+        eff_result_release_at = active_sitting.result_release_at if active_sitting else exam.result_release_at
+
+        in_prog_session = ExamSession.objects.filter(
+            student=user,
+            exam=exam,
+            status=ExamSession.Status.IN_PROGRESS
+        ).first()
+        completed_attempts = ExamSession.objects.filter(
+            student=user,
+            exam=exam,
+            status__in=[ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]
+        ).count()
+
+        if user.role == User.Role.STUDENT:
+            eligible, reason = is_student_eligible_for_exam(user, exam)
+            if not eligible and not in_prog_session:
+                return Response({"detail": reason}, status=status.HTTP_403_FORBIDDEN)
+
+            if eff_end and now > eff_end and not in_prog_session:
+                end_str = eff_end.strftime('%H:%M ngày %d/%m/%Y')
+                return Response({
+                    "detail": f"Đã quá hạn làm bài! Hạn chót nộp bài thi này là {end_str}.",
+                    "assigned_end_time": eff_end,
+                    "is_expired": True
+                }, status=status.HTTP_403_FORBIDDEN)
+
+        is_open_now = True
+        seconds_until_open = 0
+        if user.role == User.Role.STUDENT and eff_start and now < eff_start:
+            is_open_now = False
+            seconds_until_open = max(0, int((eff_start - now).total_seconds()))
+
+        q_counts = {
+            'part1': exam.questions.filter(part_type=Question.PartType.PART_I).count(),
+            'part2_common': exam.questions.filter(part_type=Question.PartType.PART_II, branch=Question.Branch.COMMON).count(),
+            'part2_cs': exam.questions.filter(part_type=Question.PartType.PART_II, branch=Question.Branch.CS).count(),
+            'part2_ict': exam.questions.filter(part_type=Question.PartType.PART_II, branch=Question.Branch.ICT).count(),
+        }
+
+        return Response({
+            "server_time": now.isoformat(),
+            "is_open_now": is_open_now,
+            "seconds_until_open": seconds_until_open,
+            "existing_in_progress_session_id": in_prog_session.id if in_prog_session else None,
+            "completed_attempts": completed_attempts,
+            "max_attempts": eff_max_attempts,
+            "sitting": (
+                {
+                    "id": active_sitting.id,
+                    "name": active_sitting.name,
+                    "room_code": active_sitting.room_code,
+                }
+                if active_sitting
+                else None
+            ),
+            "exam": {
+                "id": exam.id,
+                "title": exam.title,
+                "description": exam.description,
+                "exam_type": exam.exam_type,
+                "exam_scope": active_sitting.sitting_scope if active_sitting else exam.exam_scope,
+                "duration_minutes": exam.duration_minutes,
+                "branch_mode": exam.branch_mode,
+                "max_tab_violations": exam.max_tab_violations,
+                "allow_run_code": eff_allow_run_code,
+                "assigned_start_time": eff_start.isoformat() if eff_start else None,
+                "assigned_end_time": eff_end.isoformat() if eff_end else None,
+                "result_release_at": eff_result_release_at.isoformat() if eff_result_release_at else None,
+                "total_points": float(exam.total_points),
+                "part1_total_points": float(exam.part1_total_points),
+                "part2_total_points": float(exam.part2_total_points),
+                "questions_count": q_counts,
+            },
+            "student": {
+                "id": user.id,
+                "username": user.username,
+                "full_name": user.full_name or user.username,
+                "school": user.school or '',
+                "province": user.province or '',
+                "class_name": user.class_name or '',
+                "student_id": user.student_id or '',
+            }
+        })
+
+
 class StartExamSessionView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, exam_id):
-        exam = get_object_or_404(Exam, id=exam_id, is_active=True)
+        from exams.access_policy import is_student_eligible_for_exam, get_active_sitting_assignment
+
+        exam = get_object_or_404(Exam.objects.select_related('creator'), id=exam_id, is_active=True)
         student = request.user
 
-        # Logic Giao đề: Phải giao đề thì HS mới được làm
-        if student.role == User.Role.STUDENT:
-            if not exam.is_assigned:
-                return Response({
-                    "detail": "Đề thi này đang ở dạng bản nháp trong ngân hàng và chưa được Giáo viên giao. Vui lòng liên hệ Thầy/Cô để được mở đề!",
-                }, status=status.HTTP_403_FORBIDDEN)
-
-            now = timezone.now()
-            if exam.assigned_start_time and now < exam.assigned_start_time:
-                start_str = exam.assigned_start_time.strftime('%H:%M ngày %d/%m/%Y')
-                return Response({
-                    "detail": f"Chưa đến giờ làm bài! Đề thi sẽ mở lúc {start_str}.",
-                    "assigned_start_time": exam.assigned_start_time,
-                    "is_not_started_yet": True
-                }, status=status.HTTP_403_FORBIDDEN)
-
-            if exam.assigned_end_time and now > exam.assigned_end_time:
-                end_str = exam.assigned_end_time.strftime('%H:%M ngày %d/%m/%Y')
-                return Response({
-                    "detail": f"Đã quá hạn làm bài! Hạn chót nộp bài thi này là {end_str}.",
-                    "assigned_end_time": exam.assigned_end_time,
-                    "is_expired": True
-                }, status=status.HTTP_403_FORBIDDEN)
+        active_assign = get_active_sitting_assignment(student, exam) if student.role == User.Role.STUDENT else None
+        active_sitting = active_assign.sitting if active_assign else None
+        eff_start = active_sitting.start_time if active_sitting else exam.assigned_start_time
+        eff_end = active_sitting.end_time if active_sitting else exam.assigned_end_time
+        eff_max_attempts = active_sitting.max_attempts if active_sitting else exam.max_attempts
 
         # Check existing in-progress session
         session = ExamSession.objects.filter(
@@ -106,6 +197,29 @@ class StartExamSessionView(APIView):
             exam=exam,
             status=ExamSession.Status.IN_PROGRESS
         ).first()
+
+        # Multi-school, classroom & schedule eligibility check
+        if student.role == User.Role.STUDENT:
+            eligible, reason = is_student_eligible_for_exam(student, exam)
+            if not eligible and not session:
+                return Response({"detail": reason}, status=status.HTTP_403_FORBIDDEN)
+
+            now = timezone.now()
+            if eff_start and now < eff_start and not session:
+                start_str = eff_start.strftime('%H:%M ngày %d/%m/%Y')
+                return Response({
+                    "detail": f"Chưa đến giờ làm bài! Đề thi sẽ mở lúc {start_str}.",
+                    "assigned_start_time": eff_start,
+                    "is_not_started_yet": True
+                }, status=status.HTTP_403_FORBIDDEN)
+
+            if eff_end and now > eff_end and not session:
+                end_str = eff_end.strftime('%H:%M ngày %d/%m/%Y')
+                return Response({
+                    "detail": f"Đã quá hạn làm bài! Hạn chót nộp bài thi này là {end_str}.",
+                    "assigned_end_time": eff_end,
+                    "is_expired": True
+                }, status=status.HTTP_403_FORBIDDEN)
 
         if not session:
             # Check max_attempts limit
@@ -115,17 +229,17 @@ class StartExamSessionView(APIView):
                 status__in=[ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]
             ).count()
 
-            if exam.max_attempts > 0 and completed_count >= exam.max_attempts:
+            if eff_max_attempts > 0 and completed_count >= eff_max_attempts:
                 last_session = ExamSession.objects.filter(
                     student=student, exam=exam,
                     status__in=[ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]
                 ).order_by('-submit_time').first()
                 return Response({
-                    "detail": f"Bạn đã sử dụng hết {exam.max_attempts} lượt làm bài cho đề thi này.",
+                    "detail": f"Bạn đã sử dụng hết {eff_max_attempts} lượt làm bài cho đề thi này.",
                     "session_id": last_session.id if last_session else None,
                     "is_completed": True,
                     "attempts_used": completed_count,
-                    "max_attempts": exam.max_attempts
+                    "max_attempts": eff_max_attempts
                 }, status=status.HTTP_400_BAD_REQUEST)
 
             # Create new session
@@ -322,13 +436,17 @@ class SubmitExamView(APIView):
         session.submission_type = ExamSession.SubmissionType.AUTO_TIMEOUT if is_auto else ExamSession.SubmissionType.MANUAL
         session.save()
 
+        from exams.access_policy import are_results_released_for_student
         is_student = request.user.role == User.Role.STUDENT and not request.user.is_superuser
-        visible_results = results if (not is_student or session.exam.show_score_after_test) else None
+        score_released, _, eff_release_at = are_results_released_for_student(session.exam, session.student)
+        visible_results = results if (not is_student or score_released) else None
 
         return Response({
             "message": "Nộp bài thi thành công!",
             "session_id": session.id,
-            "results": visible_results
+            "results": visible_results,
+            "results_released": score_released,
+            "result_release_at": eff_release_at.isoformat() if eff_release_at else None,
         })
 
 
@@ -342,10 +460,25 @@ class ExamSessionListView(generics.ListAPIView):
             qs = ExamSession.objects.all()
         elif user.role == User.Role.TEACHER:
             from django.db.models import Q
+            from exams.models import ExamSitting
+            from exams.access_policy import normalize_school_key
+            u_sk = normalize_school_key(user.school or 'THPT Quất Lâm')
+            inter_exam_ids = [
+                eid for eid, ps in Exam.objects.filter(exam_scope=Exam.ExamScope.INTER_SCHOOL).values_list('id', 'participating_schools')
+                if not ps or any(normalize_school_key(s) == u_sk for s in ps)
+            ]
+            inter_sitting_ids = [
+                sid for sid, ps in ExamSitting.objects.filter(sitting_scope=Exam.ExamScope.INTER_SCHOOL).values_list('id', 'participating_schools')
+                if not ps or any(normalize_school_key(s) == u_sk for s in ps)
+            ]
             qs = ExamSession.objects.filter(
                 Q(exam__creator=user) |
                 Q(exam__shared_teachers=user) |
-                Q(exam__is_shared_with_all_teachers=True)
+                Q(exam__is_shared_with_all_teachers=True) |
+                Q(exam__sittings__creator=user) |
+                Q(exam__sittings__participating_teachers=user) |
+                Q(exam__sittings__id__in=inter_sitting_ids) |
+                Q(exam_id__in=inter_exam_ids)
             ).distinct()
         else:
             qs = ExamSession.objects.filter(student=user)
@@ -384,10 +517,25 @@ class ExamSessionDetailView(generics.RetrieveAPIView):
             qs = ExamSession.objects.all()
         elif user.role == User.Role.TEACHER:
             from django.db.models import Q
+            from exams.models import ExamSitting
+            from exams.access_policy import normalize_school_key
+            u_sk = normalize_school_key(user.school or 'THPT Quất Lâm')
+            inter_exam_ids = [
+                eid for eid, ps in Exam.objects.filter(exam_scope=Exam.ExamScope.INTER_SCHOOL).values_list('id', 'participating_schools')
+                if not ps or any(normalize_school_key(s) == u_sk for s in ps)
+            ]
+            inter_sitting_ids = [
+                sid for sid, ps in ExamSitting.objects.filter(sitting_scope=Exam.ExamScope.INTER_SCHOOL).values_list('id', 'participating_schools')
+                if not ps or any(normalize_school_key(s) == u_sk for s in ps)
+            ]
             qs = ExamSession.objects.filter(
                 Q(exam__creator=user) |
                 Q(exam__shared_teachers=user) |
-                Q(exam__is_shared_with_all_teachers=True)
+                Q(exam__is_shared_with_all_teachers=True) |
+                Q(exam__sittings__creator=user) |
+                Q(exam__sittings__participating_teachers=user) |
+                Q(exam__sittings__id__in=inter_sitting_ids) |
+                Q(exam_id__in=inter_exam_ids)
             ).distinct()
         else:
             qs = ExamSession.objects.filter(student=user)
@@ -431,10 +579,13 @@ class RegradeExamSessionsView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, exam_id):
+        from exams.access_policy import can_teacher_control_exam
         if not (request.user.role in [User.Role.ADMIN, User.Role.TEACHER] or request.user.is_superuser):
             return Response({"detail": "Chỉ có Giáo viên hoặc Super Admin mới có quyền chấm lại bài thi."}, status=status.HTTP_403_FORBIDDEN)
 
         exam = get_object_or_404(Exam, id=exam_id)
+        if not can_teacher_control_exam(request.user, exam):
+            return Response({"detail": "Bạn chỉ có quyền chấm lại đề thi do chính mình phụ trách."}, status=status.HTTP_403_FORBIDDEN)
         result = ScoringMatrixEngine.regrade_all_sessions_for_exam(exam.id)
 
         msg = f"Đã chấm lại thành công {result['regraded_sessions_count']} bài làm của học sinh cho đề thi '{exam.title}'."
@@ -556,20 +707,30 @@ def _compute_session_progress(session, exam_meta):
 
 class LiveProctorView(APIView):
     """
-    Real-time Proctoring API for Teacher/Super Admin.
-    Lists candidate progress, status, connection, violations in a live exam room.
+    Real-time Proctoring API for Teacher/Super Admin (Multi-school aware).
+    - Member-school teachers: read-only observation (can_control=False).
+    - Exam/Sitting Creator & Super Admin: full control (can_control=True).
     """
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, exam_id):
+        from exams.access_policy import can_teacher_view_exam, can_teacher_control_exam
         if not (request.user.role in [User.Role.ADMIN, User.Role.TEACHER] or request.user.is_superuser):
             return Response({"detail": "Chỉ có Giáo viên hoặc Admin mới có quyền giám sát phòng thi."}, status=status.HTTP_403_FORBIDDEN)
 
         from django.db.models import Prefetch
         exam = get_object_or_404(
-            Exam.objects.only('id', 'title', 'duration_minutes', 'max_tab_violations'),
+            Exam.objects.select_related('creator').only(
+                'id', 'title', 'duration_minutes', 'max_tab_violations',
+                'exam_scope', 'participating_schools', 'creator', 'is_shared_with_all_teachers'
+            ),
             id=exam_id,
         )
+        if not can_teacher_view_exam(request.user, exam):
+            return Response({"detail": "Bạn không có quyền giám sát phòng thi này."}, status=status.HTTP_403_FORBIDDEN)
+
+        can_control = can_teacher_control_exam(request.user, exam)
+
         sessions = (
             ExamSession.objects.filter(exam=exam)
             .select_related('student')
@@ -591,6 +752,9 @@ class LiveProctorView(APIView):
         now = timezone.now()
         base_duration = getattr(exam, 'duration_minutes', 50) or 50
         candidates = []
+        school_set = set()
+        class_set = set()
+        schools_map = {}
 
         for s in sessions:
             answered_total, student_total_questions, progress_pct = _compute_session_progress(s, exam_meta)
@@ -603,13 +767,35 @@ class LiveProctorView(APIView):
                 remaining_seconds = 0
 
             sub_type_code, sub_type_label = s.get_resolved_submission_type()
+            stu_school = (s.student.school or 'THPT Quất Lâm').strip()
+            stu_class = (s.student.class_name or 'Chưa phân lớp').strip()
+            school_set.add(stu_school)
+            class_set.add(stu_class)
+
+            if stu_school not in schools_map:
+                schools_map[stu_school] = {
+                    "school": stu_school,
+                    "total": 0,
+                    "in_progress": 0,
+                    "submitted": 0,
+                    "locked": 0,
+                }
+            schools_map[stu_school]["total"] += 1
+            if s.status == ExamSession.Status.IN_PROGRESS and not s.is_locked:
+                schools_map[stu_school]["in_progress"] += 1
+            elif s.status == ExamSession.Status.SUBMITTED:
+                schools_map[stu_school]["submitted"] += 1
+            if s.is_locked:
+                schools_map[stu_school]["locked"] += 1
 
             candidates.append({
                 "session_id": s.id,
                 "student_id": s.student.id,
                 "username": s.student.username,
                 "full_name": s.student.full_name or s.student.username,
-                "class_name": s.student.class_name or 'Chưa phân lớp',
+                "class_name": stu_class,
+                "school": stu_school,
+                "province": s.student.province or '',
                 "school_id": s.student.student_id or s.student.username,
                 "status": s.status,
                 "status_display": s.get_status_display(),
@@ -632,11 +818,32 @@ class LiveProctorView(APIView):
                 "selected_branch": s.selected_branch
             })
 
+        logs_qs = ProctorActionLog.objects.filter(
+            session__exam=exam
+        ).select_related('actor', 'session__student').order_by('-created_at')[:30]
+        proctor_logs = [
+            {
+                "id": log.id,
+                "action_type": log.action_type,
+                "actor_name": (log.actor.full_name or log.actor.username) if log.actor else 'Hệ thống',
+                "student_name": (log.session.student.full_name or log.session.student.username) if log.session and log.session.student else '',
+                "student_school": (log.session.student.school or '') if log.session and log.session.student else '',
+                "details": log.details,
+                "created_at": log.created_at.isoformat(),
+            }
+            for log in logs_qs
+        ]
+
         return Response({
             "exam_id": exam.id,
             "exam_title": exam.title,
             "duration_minutes": base_duration,
             "server_now": now.isoformat(),
+            "can_control": can_control,
+            "available_schools": sorted(list(school_set)),
+            "available_classes": sorted(list(class_set)),
+            "schools_summary": sorted(schools_map.values(), key=lambda x: (-x["total"], x["school"])),
+            "proctor_logs": proctor_logs,
             "total_candidates": len(candidates),
             "in_progress_count": sum(1 for c in candidates if c['status'] == ExamSession.Status.IN_PROGRESS),
             "submitted_count": sum(1 for c in candidates if c['status'] == ExamSession.Status.SUBMITTED),
@@ -673,7 +880,7 @@ class LiveActiveSessionsView(APIView):
             'start_time', 'last_activity_at', 'extra_time_minutes',
             'selected_branch', 'violation_count', 'draft_answers',
             'student__id', 'student__username', 'student__full_name',
-            'student__class_name', 'student__student_id',
+            'student__class_name', 'student__student_id', 'student__school',
             'exam__id', 'exam__title', 'exam__exam_type',
             'exam__duration_minutes', 'exam__max_tab_violations',
         ).order_by('-start_time')
@@ -682,11 +889,25 @@ class LiveActiveSessionsView(APIView):
         if scope == 'mine':
             qs = qs.filter(exam__creator=user)
         elif user.role == User.Role.TEACHER and not user.is_superuser:
+            from exams.models import ExamSitting
+            from exams.access_policy import normalize_school_key
+            u_sk = normalize_school_key(user.school or 'THPT Quất Lâm')
+            inter_exam_ids = [
+                eid for eid, ps in Exam.objects.filter(exam_scope=Exam.ExamScope.INTER_SCHOOL).values_list('id', 'participating_schools')
+                if not ps or any(normalize_school_key(s) == u_sk for s in ps)
+            ]
+            inter_sitting_ids = [
+                sid for sid, ps in ExamSitting.objects.filter(sitting_scope=Exam.ExamScope.INTER_SCHOOL).values_list('id', 'participating_schools')
+                if not ps or any(normalize_school_key(s) == u_sk for s in ps)
+            ]
             qs = qs.filter(
                 Q(exam__creator=user)
                 | Q(exam__shared_teachers=user)
                 | Q(exam__is_shared_with_all_teachers=True)
                 | Q(exam__sittings__creator=user)
+                | Q(exam__sittings__participating_teachers=user)
+                | Q(exam__sittings__id__in=inter_sitting_ids)
+                | Q(exam_id__in=inter_exam_ids)
             ).distinct()
 
         exam_id_param = request.query_params.get('exam_id')
@@ -740,6 +961,7 @@ class LiveActiveSessionsView(APIView):
                 "username": student.username,
                 "full_name": student.full_name or student.username,
                 "class_name": student.class_name or 'Chưa phân lớp',
+                "school": student.school or 'THPT Quất Lâm',
                 "school_id": student.student_id or student.username,
                 "exam_id": exam.id,
                 "exam_title": exam.title,
@@ -793,15 +1015,24 @@ class LiveActiveSessionsView(APIView):
 class SessionControlView(APIView):
     """
     Teacher/Super Admin actions: Unlock session, Add Extra Time, Force Submit.
+    Only Exam/Sitting Creator or Admin can intervene; all actions are logged.
     """
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, session_id):
+        from exams.access_policy import can_teacher_control_exam
         if not (request.user.role in [User.Role.ADMIN, User.Role.TEACHER] or request.user.is_superuser):
             return Response({"detail": "Không có quyền điều khiển phiên thi."}, status=status.HTTP_403_FORBIDDEN)
 
-        session = get_object_or_404(ExamSession, id=session_id)
+        session = get_object_or_404(ExamSession.objects.select_related('exam', 'student'), id=session_id)
+        if not can_teacher_control_exam(request.user, session.exam):
+            return Response(
+                {"detail": "Chỉ Chủ hội đồng thi / Người tạo đề hoặc Super Admin mới có quyền can thiệp phiên thi."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
         action = request.data.get('action', '').lower()
+        reason_note = (request.data.get('reason') or '').strip()
 
         if action == 'unlock':
             session.status = ExamSession.Status.IN_PROGRESS
@@ -812,6 +1043,12 @@ class SessionControlView(APIView):
             session.submission_type = ''
             session.last_activity_at = timezone.now()
             session.save()
+            ProctorActionLog.objects.create(
+                session=session,
+                actor=request.user,
+                action_type='UNLOCK',
+                details=reason_note or 'Mở khóa phòng thi & đặt lại bộ đếm vi phạm.'
+            )
             return Response({
                 "message": f"Đã mở khóa phòng thi thành công cho thí sinh {session.student.full_name or session.student.username}.",
                 "session_status": session.status,
@@ -822,6 +1059,12 @@ class SessionControlView(APIView):
             minutes = int(request.data.get('minutes', 5))
             session.extra_time_minutes += minutes
             session.save()
+            ProctorActionLog.objects.create(
+                session=session,
+                actor=request.user,
+                action_type='ADD_EXTRA_TIME',
+                details=reason_note or f'Cộng thêm {minutes} phút (tổng gia hạn: {session.extra_time_minutes} phút).'
+            )
             return Response({
                 "message": f"Đã cộng thêm {minutes} phút làm bài cho thí sinh {session.student.full_name or session.student.username}.",
                 "extra_time_minutes": session.extra_time_minutes
@@ -831,7 +1074,7 @@ class SessionControlView(APIView):
             part1_submissions, part2_submissions = _extract_draft_submissions(session)
             branch = _resolve_submission_branch(session, part2_submissions)
 
-            results = ScoringMatrixEngine.grade_exam_session(
+            ScoringMatrixEngine.grade_exam_session(
                 session=session,
                 part1_submissions=part1_submissions,
                 part2_submissions=part2_submissions,
@@ -841,6 +1084,12 @@ class SessionControlView(APIView):
             session.submit_time = timezone.now()
             session.submission_type = ExamSession.SubmissionType.FORCE_TEACHER
             session.save()
+            ProctorActionLog.objects.create(
+                session=session,
+                actor=request.user,
+                action_type='FORCE_SUBMIT',
+                details=reason_note or f'Cưỡng chế thu bài (Điểm: {session.total_score}đ).'
+            )
 
             return Response({
                 "message": f"Đã cưỡng chế thu bài thành công cho thí sinh {session.student.full_name or session.student.username}. Điểm đạt: {session.total_score}đ.",
@@ -1068,22 +1317,23 @@ class StudentExamTrackingView(APIView):
                 student_classes.add(cr.name.strip().lower())
                 enrolled_names.append(cr.name.strip())
 
-        from django.db.models import Q
-        exams_qs = Exam.objects.filter(is_active=True, is_assigned=True).order_by('-created_at')
-        if request.user.role == User.Role.TEACHER and not request.user.is_superuser:
-            exams_qs = exams_qs.filter(
-                Q(creator=request.user) |
-                Q(shared_teachers=request.user) |
-                Q(is_shared_with_all_teachers=True)
-            ).distinct()
+        from exams.access_policy import can_teacher_view_exam, is_student_eligible_for_exam
+        from exams.models import SittingAssignment
+
+        exams_qs = Exam.objects.filter(is_active=True).select_related('creator').prefetch_related('assigned_classrooms').order_by('-created_at')
+        student_session_exam_ids = set(
+            ExamSession.objects.filter(student=student).values_list('exam_id', flat=True)
+        )
+        student_sitting_exam_ids = set(
+            SittingAssignment.objects.filter(student=student).values_list('exam_id', flat=True)
+        )
 
         applicable_exams = []
         for ex in exams_qs:
-            if not ex.assigned_classes or not ex.assigned_classes.strip():
-                applicable_exams.append(ex)
+            if not can_teacher_view_exam(request.user, ex):
                 continue
-            assigned_list = [c.strip().lower() for c in ex.assigned_classes.split(',') if c.strip()]
-            if 'toàn trường' in assigned_list or any(c in student_classes for c in assigned_list):
+            has_activity = (ex.id in student_session_exam_ids) or (ex.id in student_sitting_exam_ids)
+            if has_activity or (ex.is_assigned and is_student_eligible_for_exam(student, ex)[0]):
                 applicable_exams.append(ex)
 
         sessions = ExamSession.objects.filter(

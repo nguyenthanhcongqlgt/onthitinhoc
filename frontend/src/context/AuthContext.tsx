@@ -15,6 +15,7 @@ interface AuthContextType {
   token: string | null;
   login: (credentials: any) => Promise<LoginResult>;
   loginWith2FA: (tempToken: string, code: string) => Promise<User>;
+  acceptAuthTokens: (access: string, refresh: string, user: User) => void;
   logout: () => void;
   refreshUserProfile: () => Promise<void>;
   isLoading: boolean;
@@ -79,6 +80,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return data.user;
   };
 
+  const acceptAuthTokens = (access: string, refresh: string, nextUser: User) => {
+    localStorage.setItem('access_token', access);
+    if (refresh) localStorage.setItem('refresh_token', refresh);
+    localStorage.setItem('user', JSON.stringify(nextUser));
+    setToken(access);
+    setUser(nextUser);
+  };
+
   const logout = () => {
     localStorage.removeItem('access_token');
     localStorage.removeItem('refresh_token');
@@ -108,6 +117,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         token,
         login,
         loginWith2FA,
+        acceptAuthTokens,
         logout,
         refreshUserProfile,
         isLoading,

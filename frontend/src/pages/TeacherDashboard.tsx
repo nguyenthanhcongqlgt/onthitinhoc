@@ -1932,16 +1932,25 @@ export const TeacherDashboard: React.FC = () => {
                 <h3 className="text-lg font-bold text-white">DANH SÁCH LỚP HỌC & ĐỘI TUYỂN BỒI DƯỠNG</h3>
               </div>
 
-              <button
-                onClick={() => {
-                  setClassToEdit(null);
-                  setShowCreateClassModal(true);
-                }}
-                className="flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-bold text-white shadow-lg shadow-emerald-600/30 transition-all"
-              >
-                <Plus className="h-4 w-4" />
-                <span>Tạo Lớp Học Mới</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => setShowBulkImportModal(true)}
+                  className="flex items-center gap-2 rounded-xl border border-blue-500/40 bg-blue-600/15 hover:bg-blue-600/25 px-4 py-2.5 text-xs font-bold text-blue-300 transition-all cursor-pointer"
+                >
+                  <Upload className="h-4 w-4" />
+                  <span>Nhập DS Học sinh & Thẻ dự thi</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setClassToEdit(null);
+                    setShowCreateClassModal(true);
+                  }}
+                  className="flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-bold text-white shadow-lg shadow-emerald-600/30 transition-all cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Tạo Lớp Học Mới</span>
+                </button>
+              </div>
             </div>
 
             {/* Filter Bar */}
@@ -2617,6 +2626,10 @@ export const TeacherDashboard: React.FC = () => {
           <BulkUserImportModal
             onClose={() => setShowBulkImportModal(false)}
             onSuccess={fetchData}
+            classRooms={classRooms}
+            isAdmin={isAdmin}
+            defaultSchool={user?.school || 'THPT Quất Lâm'}
+            defaultProvince={user?.province || 'Tỉnh Ninh Bình'}
           />
         )}
 

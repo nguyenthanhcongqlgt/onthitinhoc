@@ -41,7 +41,7 @@ class ExamSecurityService:
 
         def serialize_question(q: Question, q_number: int, seed_offset: int) -> Dict[str, Any]:
             options = list(q.options.all().order_by('order_index', 'id'))
-            if exam.shuffle_options:
+            if exam.shuffle_options and q.part_type == Question.PartType.PART_I:
                 options = cls.shuffle_list_with_seed(options, seed_base + seed_offset + q.id)
             
             # Format labels: for Part 1: A, B, C, D; for Part 2: a, b, c, d

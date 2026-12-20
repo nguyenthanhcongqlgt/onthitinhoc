@@ -1,22 +1,29 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { authApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { ProvinceItem, SchoolItem } from '../types';
-import { Home, GraduationCap, UserPlus, CheckCircle, AlertCircle, ArrowLeft, MapPin, Building2, BookOpen, Eye, EyeOff } from 'lucide-react';
+import { Home, GraduationCap, UserPlus, CheckCircle, AlertCircle, ArrowLeft, MapPin, Building2, BookOpen, Eye, EyeOff, Sparkles, KeyRound } from 'lucide-react';
 import { ThemeToggle } from '../components/common/ThemeToggle';
 import { SearchableCombobox, ComboboxOption } from '../components/common/SearchableCombobox';
 
 export const Register: React.FC = () => {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const { user, acceptAuthTokens } = useAuth();
+
+  const inviteClassCode = (searchParams.get('class_code') || '').trim();
+  const inviteRoomCode = (searchParams.get('room_code') || '').trim();
 
   useEffect(() => {
     if (user) {
-      if (user.role === 'STUDENT') navigate('/dashboard');
-      else navigate('/teacher');
+      if (user.role === 'STUDENT') {
+        navigate(inviteRoomCode ? `/dashboard?code=${encodeURIComponent(inviteRoomCode)}&auto=true` : '/dashboard');
+      } else {
+        navigate('/teacher');
+      }
     }
-  }, [user]);
+  }, [user, navigate, inviteRoomCode]);
 
   const [formData, setFormData] = useState({
     username: '',
@@ -30,7 +37,12 @@ export const Register: React.FC = () => {
     school: 'THPT Quất Lâm',
     class_name: '',
     student_id: '',
+    class_code: inviteClassCode,
   });
+
+  const [usernameStatus, setUsernameStatus] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
+  const [usernameSuggestions, setUsernameSuggestions] = useState<string[]>([]);
+  const [emailStatus, setEmailStatus] = useState<'idle' | 'available' | 'taken'>('idle');
 
   // Province -> School cascading combobox states
   const [provinces, setProvinces] = useState<ProvinceItem[]>([]);
@@ -101,6 +113,49 @@ export const Register: React.FC = () => {
       active = false;
     };
   }, [selectedProvinceCode, schoolTypeFilter]);
+
+  // Debounced username & email availability + smart username suggestion
+  useEffect(() => {
+    const u = formData.username.trim();
+    const em = formData.email.trim();
+    const fn = formData.full_name.trim();
+    if (!u && !em && !fn) {
+      setUsernameStatus('idle');
+      setEmailStatus('idle');
+      setUsernameSuggestions([]);
+      return;
+    }
+    if (u) setUsernameStatus('checking');
+    const timer = setTimeout(async () => {
+      try {
+        const res = await authApi.checkUsernameAvailability({
+          username: u || undefined,
+          email: em || undefined,
+          full_name: fn || undefined,
+        });
+        if (u) {
+          setUsernameStatus(res.username_available ? 'available' : 'taken');
+        } else {
+          setUsernameStatus('idle');
+        }
+        if (em) {
+          setEmailStatus(res.email_available === false ? 'taken' : 'available');
+        } else {
+          setEmailStatus('idle');
+        }
+        if (Array.isArray(res.suggestions) && res.suggestions.length > 0) {
+          setUsernameSuggestions(res.suggestions);
+        } else if (res.suggested_username) {
+          setUsernameSuggestions([res.suggested_username]);
+        } else {
+          setUsernameSuggestions([]);
+        }
+      } catch {
+        setUsernameStatus('idle');
+      }
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [formData.username, formData.email, formData.full_name]);
 
   const provinceOptions: ComboboxOption[] = useMemo(
     () =>
@@ -173,18 +228,45 @@ export const Register: React.FC = () => {
       return;
     }
 
+    if (formData.role === 'TEACHER' && !formData.phone_number.trim()) {
+      setError('Giáo viên vui lòng nhập Số điện thoại để Super Admin xác minh tài khoản!');
+      return;
+    }
+
     if (formData.password !== formData.confirm_password) {
       setError('Mật khẩu xác nhận không khớp!');
       return;
     }
 
+    if (usernameStatus === 'taken') {
+      setError('Tên đăng nhập đã tồn tại. Vui lòng chọn tên khác hoặc bấm gợi ý bên dưới.');
+      return;
+    }
+
     setIsLoading(true);
     try {
-      const res = await authApi.register(formData);
-      setSuccessMsg(res.message || 'Đăng ký thành công!');
-      setTimeout(() => {
-        navigate('/login');
-      }, 2500);
+      const payload = {
+        ...formData,
+        class_code: formData.role === 'STUDENT' ? formData.class_code.trim() : '',
+      };
+      const res = await authApi.register(payload);
+      if (formData.role === 'STUDENT' && res.access && res.user) {
+        const classNote = res.joined_class_name ? ` Đã tự động tham gia lớp "${res.joined_class_name}".` : '';
+        setSuccessMsg((res.message || 'Đăng ký thành công!') + classNote + ' Đang đăng nhập...');
+        acceptAuthTokens(res.access, res.refresh || '', res.user);
+        setTimeout(() => {
+          if (inviteRoomCode) {
+            navigate(`/dashboard?code=${encodeURIComponent(inviteRoomCode)}&auto=true`);
+          } else {
+            navigate('/dashboard');
+          }
+        }, 900);
+      } else {
+        setSuccessMsg((res.message || 'Đăng ký thành công!') + ' Đang chuyển sang trang Đăng nhập...');
+        setTimeout(() => {
+          navigate('/login');
+        }, 2500);
+      }
     } catch (err: any) {
       console.error(err);
       const data = err.response?.data;
@@ -222,12 +304,25 @@ export const Register: React.FC = () => {
         </div>
         <h2 className="mt-3 text-lg sm:text-2xl font-extrabold text-white">WEB APP ÔN THI TRẮC NGHIỆM HSG - TỐT NGHIỆP MÔN TIN HỌC</h2>
         <p className="text-xs font-semibold uppercase tracking-wider text-blue-400 mt-1">
-          TRƯỜNG THPT QUẤT LÂM - NINH BÌNH
+          NỀN TẢNG THI TRỰC TUYẾN LIÊN TRƯỜNG • CHUẨN GDPT 2018
         </p>
       </div>
 
       <div className="mt-6 sm:mx-auto sm:w-full sm:max-w-xl">
         <div className="rounded-3xl border border-slate-800 bg-slate-950/70 backdrop-blur-xl p-8 shadow-2xl">
+          {(inviteClassCode || inviteRoomCode) && (
+            <div className="mb-5 flex items-start gap-3 rounded-xl border border-indigo-500/40 bg-indigo-500/10 p-3.5 text-xs text-indigo-200">
+              <KeyRound className="h-4 w-4 shrink-0 text-indigo-400 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-bold">Bạn đang đăng ký qua liên kết mời tham gia thi</p>
+                <p className="text-[11px] text-indigo-300/90">
+                  {inviteClassCode && <>Mã lớp: <strong className="font-mono">{inviteClassCode}</strong> (tự động ghi danh sau khi tạo tài khoản). </>}
+                  {inviteRoomCode && <>Mã phòng thi: <strong className="font-mono">{inviteRoomCode}</strong> (chuyển thẳng vào ca thi).</>}
+                </p>
+              </div>
+            </div>
+          )}
+
           {error && (
             <div className="mb-5 flex items-start gap-3 rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 text-xs text-red-300">
               <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
@@ -238,7 +333,7 @@ export const Register: React.FC = () => {
           {successMsg && (
             <div className="mb-5 flex items-start gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs text-emerald-300">
               <CheckCircle className="h-4 w-4 shrink-0 text-emerald-400" />
-              <span>{successMsg} Đang chuyển sang trang Đăng nhập...</span>
+              <span>{successMsg}</span>
             </div>
           )}
 
@@ -281,18 +376,6 @@ export const Register: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Tên đăng nhập *</label>
-                <input
-                  type="text"
-                  required
-                  value={formData.username}
-                  onChange={(e) => setFormData({ ...formData, username: e.target.value })}
-                  placeholder="vd: nguyenvana"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-
-              <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">Họ và tên đầy đủ *</label>
                 <input
                   type="text"
@@ -303,24 +386,82 @@ export const Register: React.FC = () => {
                   className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
                 />
               </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-300">Tên đăng nhập *</label>
+                  {usernameStatus === 'checking' && (
+                    <span className="text-[10px] text-slate-400">Đang kiểm tra...</span>
+                  )}
+                  {usernameStatus === 'available' && (
+                    <span className="text-[10px] text-emerald-400 font-semibold">Khả dụng</span>
+                  )}
+                  {usernameStatus === 'taken' && (
+                    <span className="text-[10px] text-red-400 font-semibold">Đã được dùng</span>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  required
+                  value={formData.username}
+                  onChange={(e) => setFormData({ ...formData, username: e.target.value.replace(/\s+/g, '') })}
+                  placeholder="vd: nguyenvana"
+                  className={`w-full rounded-xl border bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none ${
+                    usernameStatus === 'taken'
+                      ? 'border-red-500 focus:border-red-400'
+                      : usernameStatus === 'available'
+                      ? 'border-emerald-500/70 focus:border-emerald-400'
+                      : 'border-slate-700 focus:border-blue-500'
+                  }`}
+                />
+              </div>
             </div>
+
+            {usernameSuggestions.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 -mt-1">
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400">
+                  <Sparkles className="h-3 w-3 text-blue-400" />
+                  Gợi ý nhanh:
+                </span>
+                {usernameSuggestions.slice(0, 4).map((sug) => (
+                  <button
+                    key={sug}
+                    type="button"
+                    onClick={() => setFormData((prev) => ({ ...prev, username: sug }))}
+                    className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-blue-300 hover:bg-blue-500/25 transition-colors cursor-pointer"
+                  >
+                    {sug}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Email</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-300">Email</label>
+                  {emailStatus === 'taken' && (
+                    <span className="text-[10px] text-red-400 font-semibold">Email đã đăng ký</span>
+                  )}
+                </div>
                 <input
                   type="email"
                   value={formData.email}
                   onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                   placeholder="email@domain.com"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+                  className={`w-full rounded-xl border bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none ${
+                    emailStatus === 'taken' ? 'border-red-500' : 'border-slate-700 focus:border-blue-500'
+                  }`}
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Số điện thoại</label>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Số điện thoại {formData.role === 'TEACHER' ? '*' : '(tuỳ chọn)'}
+                </label>
                 <input
                   type="text"
+                  required={formData.role === 'TEACHER'}
                   value={formData.phone_number}
                   onChange={(e) => setFormData({ ...formData, phone_number: e.target.value })}
                   placeholder="0987654321"
@@ -383,33 +524,66 @@ export const Register: React.FC = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  {formData.role === 'TEACHER' ? 'Tổ chuyên môn / Khối dạy' : 'Lớp / Đội tuyển'}
-                </label>
-                <input
-                  type="text"
-                  value={formData.class_name}
-                  onChange={(e) => setFormData({ ...formData, class_name: e.target.value })}
-                  placeholder={formData.role === 'TEACHER' ? 'vd: Tổ Tin học' : 'vd: 12A1 - Đội tuyển HSG'}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
-                />
-              </div>
+            {formData.role === 'STUDENT' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Lớp / Đội tuyển</label>
+                  <input
+                    type="text"
+                    value={formData.class_name}
+                    onChange={(e) => setFormData({ ...formData, class_name: e.target.value })}
+                    placeholder="vd: 12A1"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  {formData.role === 'TEACHER' ? 'Mã giáo viên (tuỳ chọn)' : 'Mã học sinh / SBD'}
-                </label>
-                <input
-                  type="text"
-                  value={formData.student_id}
-                  onChange={(e) => setFormData({ ...formData, student_id: e.target.value })}
-                  placeholder={formData.role === 'TEACHER' ? 'vd: GV-TIN-01' : 'vd: QL-2025-09'}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
-                />
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Số báo danh (SBD)</label>
+                  <input
+                    type="text"
+                    value={formData.student_id}
+                    onChange={(e) => setFormData({ ...formData, student_id: e.target.value })}
+                    placeholder="vd: QL-001"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Mã lớp (nếu có)</label>
+                  <input
+                    type="text"
+                    value={formData.class_code}
+                    onChange={(e) => setFormData({ ...formData, class_code: e.target.value.toUpperCase() })}
+                    placeholder="vd: AB12CD"
+                    className="w-full rounded-xl border border-indigo-500/40 bg-slate-900 px-3.5 py-2.5 text-xs font-mono text-indigo-200 placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
+                  />
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Tổ chuyên môn / Khối dạy</label>
+                  <input
+                    type="text"
+                    value={formData.class_name}
+                    onChange={(e) => setFormData({ ...formData, class_name: e.target.value })}
+                    placeholder="vd: Tổ Tin học"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Mã giáo viên (tuỳ chọn)</label>
+                  <input
+                    type="text"
+                    value={formData.student_id}
+                    onChange={(e) => setFormData({ ...formData, student_id: e.target.value })}
+                    placeholder="vd: GV-TIN-01"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>

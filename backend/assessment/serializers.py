@@ -82,8 +82,9 @@ class StudentAnswerSerializer(serializers.ModelSerializer):
             user = request.user
             is_staff = user.role in ['ADMIN', 'TEACHER'] or user.is_superuser
             if not is_staff and user == instance.session.student:
-                exam = instance.session.exam
-                if not exam.show_score_after_test:
+                from exams.access_policy import are_results_released_for_student
+                score_ok, explain_ok, _ = are_results_released_for_student(instance.session.exam, instance.session.student)
+                if not score_ok:
                     data['score_awarded'] = None
                     data['is_correct'] = None
                     data['correct_subitems_count'] = None
@@ -92,7 +93,7 @@ class StudentAnswerSerializer(serializers.ModelSerializer):
                     for item in data.get('part2_details') or []:
                         item['correct_answer'] = None
                         item['is_correct'] = None
-                if not exam.show_explanation_after_test:
+                if not explain_ok:
                     data['question_explanation'] = None
                     for item in data.get('part1_options') or []:
                         item['explanation'] = None
@@ -103,6 +104,7 @@ class StudentAnswerSerializer(serializers.ModelSerializer):
 class ExamSessionSerializer(serializers.ModelSerializer):
     student_name = serializers.CharField(source='student.full_name', read_only=True)
     student_class = serializers.CharField(source='student.class_name', read_only=True)
+    student_school = serializers.CharField(source='student.school', read_only=True)
     exam_title = serializers.CharField(source='exam.title', read_only=True)
     exam_total_points = serializers.DecimalField(source='exam.total_points', max_digits=6, decimal_places=2, read_only=True)
     exam_part1_total_points = serializers.DecimalField(source='exam.part1_total_points', max_digits=6, decimal_places=2, read_only=True)
@@ -111,9 +113,27 @@ class ExamSessionSerializer(serializers.ModelSerializer):
     submission_type = serializers.SerializerMethodField()
     submission_type_display = serializers.SerializerMethodField()
     duration_spent_seconds = serializers.SerializerMethodField()
-    show_score_after_test = serializers.BooleanField(source='exam.show_score_after_test', read_only=True)
-    show_explanation_after_test = serializers.BooleanField(source='exam.show_explanation_after_test', read_only=True)
+    show_score_after_test = serializers.SerializerMethodField()
+    show_explanation_after_test = serializers.SerializerMethodField()
+    result_release_at = serializers.SerializerMethodField()
     exam_branch_mode = serializers.CharField(source='exam.branch_mode', read_only=True)
+
+    def _get_release_tuple(self, obj):
+        cache_key = '_cached_release_tuple'
+        if not hasattr(obj, cache_key):
+            from exams.access_policy import are_results_released_for_student
+            setattr(obj, cache_key, are_results_released_for_student(obj.exam, obj.student))
+        return getattr(obj, cache_key)
+
+    def get_show_score_after_test(self, obj):
+        return self._get_release_tuple(obj)[0]
+
+    def get_show_explanation_after_test(self, obj):
+        return self._get_release_tuple(obj)[1]
+
+    def get_result_release_at(self, obj):
+        rel = self._get_release_tuple(obj)[2]
+        return rel.isoformat() if rel else None
 
     def get_submission_type(self, obj):
         code, _ = obj.get_resolved_submission_type()
@@ -129,7 +149,7 @@ class ExamSessionSerializer(serializers.ModelSerializer):
     class Meta:
         model = ExamSession
         fields = [
-            'id', 'student', 'student_name', 'student_class', 'exam', 'exam_title',
+            'id', 'student', 'student_name', 'student_class', 'student_school', 'exam', 'exam_title',
             'exam_branch_mode',
             'exam_total_points', 'exam_part1_total_points', 'exam_part2_total_points',
             'selected_branch', 'status', 'status_display',
@@ -138,7 +158,7 @@ class ExamSessionSerializer(serializers.ModelSerializer):
             'total_score', 'part1_score', 'part2_score',
             'part1_correct_count', 'part2_correct_subitems_count',
             'violation_count', 'is_locked', 'lock_reason', 'competency_scores',
-            'show_score_after_test', 'show_explanation_after_test'
+            'show_score_after_test', 'show_explanation_after_test', 'result_release_at'
         ]
         read_only_fields = [
             'id', 'student', 'start_time', 'submit_time', 'total_score',
@@ -154,7 +174,8 @@ class ExamSessionSerializer(serializers.ModelSerializer):
             user = request.user
             is_staff = user.role in ['ADMIN', 'TEACHER'] or user.is_superuser
             if not is_staff and user == instance.student:
-                if not instance.exam.show_score_after_test:
+                score_ok = self._get_release_tuple(instance)[0]
+                if not score_ok:
                     data['total_score'] = None
                     data['part1_score'] = None
                     data['part2_score'] = None
@@ -177,8 +198,8 @@ class ExamSessionDetailSerializer(ExamSessionSerializer):
         if request and request.user.is_authenticated:
             user = request.user
             is_staff = user.role in ['ADMIN', 'TEACHER'] or user.is_superuser
-            if not is_staff and user == instance.student and not instance.exam.show_score_after_test:
-                return False
+            if not is_staff and user == instance.student:
+                return bool(self._get_release_tuple(instance)[0])
         return True
 
     def _get_cached_breakdown(self, instance):

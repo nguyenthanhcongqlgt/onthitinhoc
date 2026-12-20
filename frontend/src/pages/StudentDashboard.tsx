@@ -27,6 +27,7 @@ import {
   Zap,
   Check,
   AlertCircle,
+  XCircle,
   Calendar,
   Timer,
   Search,
@@ -83,21 +84,80 @@ export const StudentDashboard: React.FC = () => {
   const [codeError, setCodeError] = useState<string>('');
   const [isVerifyingCode, setIsVerifyingCode] = useState<boolean>(false);
 
+  // Quick Join Centralized Exam Sitting state
+  const [roomCodeInput, setRoomCodeInput] = useState<string>(codeParam);
+  const [roomJoinError, setRoomJoinError] = useState<string>('');
+  const [isJoiningRoom, setIsJoiningRoom] = useState<boolean>(false);
+  const [sittingPasswordTarget, setSittingPasswordTarget] = useState<{
+    code: string;
+    sittingName: string;
+  } | null>(null);
+  const [sittingPasswordInput, setSittingPasswordInput] = useState<string>('');
+  const [chooseExamData, setChooseExamData] = useState<{
+    code: string;
+    sittingName: string;
+    password?: string;
+    choices: Array<{ id: number; title: string; duration_minutes: number }>;
+  } | null>(null);
+  const autoJoinedRef = React.useRef<boolean>(false);
+
+  const handleQuickJoinRoom = async (rawCode?: string, password?: string, selectedExamId?: number) => {
+    const trimmed = (rawCode ?? roomCodeInput).trim();
+    if (!trimmed) {
+      setRoomJoinError('Vui lòng nhập mã phòng thi hoặc mã đề thi.');
+      return;
+    }
+    setIsJoiningRoom(true);
+    setRoomJoinError('');
+    try {
+      const res = await examsApi.quickJoinExam(trimmed, password, selectedExamId);
+      if (res.status === 'CAN_ENTER' && res.exam_id) {
+        setSittingPasswordTarget(null);
+        setChooseExamData(null);
+        navigate(`/exam/${res.exam_id}`);
+      } else if (res.status === 'NEED_PASSWORD') {
+        setSittingPasswordTarget({
+          code: trimmed,
+          sittingName: res.sitting_name || res.title || trimmed,
+        });
+        setSittingPasswordInput('');
+      } else if (res.status === 'CHOOSE_EXAM') {
+        setSittingPasswordTarget(null);
+        setChooseExamData({
+          code: trimmed,
+          sittingName: res.sitting_name || trimmed,
+          password,
+          choices: res.exam_choices || [],
+        });
+      } else {
+        setRoomJoinError(res.detail || 'Không thể vào phòng thi với mã này.');
+      }
+    } catch (err: any) {
+      setRoomJoinError(err.response?.data?.detail || 'Mã phòng thi không tồn tại hoặc chưa được mở.');
+    } finally {
+      setIsJoiningRoom(false);
+    }
+  };
+
   useEffect(() => {
-    // Auto-join / auto-open if codeParam was supplied from quick join
-    if (codeParam && exams.length > 0) {
+    // Auto-join / auto-open if codeParam was supplied from quick join / register invite
+    if (!codeParam || isLoading || autoJoinedRef.current) return;
+    if (autoParam) {
+      autoJoinedRef.current = true;
       const trimmed = codeParam.trim().toLowerCase();
       const matched = exams.find(
         (ex) =>
           ex.id.toString() === trimmed ||
           (ex.title && ex.title.toLowerCase().includes(trimmed))
       );
-      if (matched && autoParam) {
+      if (matched) {
         handleStartExam(matched);
+      } else {
+        handleQuickJoinRoom(codeParam);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [codeParam, autoParam, exams.length]);
+  }, [codeParam, autoParam, isLoading, exams.length]);
 
   const handleStartExam = (exam: ExamInfo) => {
     // If protected, prompt access code
@@ -263,6 +323,45 @@ export const StudentDashboard: React.FC = () => {
             </Link>
           </div>
         </div>
+
+        {/* Centralized Exam Sitting Quick-Join Bar */}
+        <section className="rounded-2xl border border-indigo-500/30 bg-indigo-950/20 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h3 className="text-sm font-bold text-indigo-200 flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-amber-400" />
+              Tham gia Ca thi Tập trung / Nhập Mã Phòng Thi
+            </h3>
+            <p className="text-xs text-slate-400">
+              Nhập mã phòng thi 6 ký tự (hoặc mã đề) do Hội đồng thi / Thầy Cô cấp để nhận đề hoặc vào Phòng chờ thi.
+            </p>
+            {roomJoinError && (
+              <p className="text-xs font-semibold text-red-400 pt-0.5">{roomJoinError}</p>
+            )}
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleQuickJoinRoom();
+            }}
+            className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full lg:w-auto"
+          >
+            <input
+              type="text"
+              value={roomCodeInput}
+              onChange={(e) => setRoomCodeInput(e.target.value.toUpperCase())}
+              placeholder="VD: AB12CD"
+              className="w-full sm:w-52 rounded-xl border border-indigo-500/40 bg-slate-950 px-4 py-2.5 text-sm font-mono font-bold tracking-wider text-white placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={isJoiningRoom}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-indigo-600/30 transition-all cursor-pointer shrink-0"
+            >
+              <span>{isJoiningRoom ? 'Đang kiểm tra...' : 'Vào Phòng Thi'}</span>
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </form>
+        </section>
 
         {/* Available Exams Section */}
         <section className="space-y-4">
@@ -485,10 +584,15 @@ export const StudentDashboard: React.FC = () => {
                           )}
                         </div>
                       ) : isNotStarted ? (
-                        <div className="w-full flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs font-bold text-amber-300">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/exam/${exam.id}`)}
+                          className="w-full flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-xl border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-xs font-bold text-amber-300 transition-all cursor-pointer"
+                        >
                           <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Chưa mở thi (Đến giờ mới được vào)</span>
-                        </div>
+                          <span>Vào Phòng chờ thi</span>
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
                       ) : isExpired && !existingSession ? (
                         <div className="w-full flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-xl border border-red-500/30 bg-red-500/10 text-xs font-bold text-red-400">
                           <Ban className="h-3.5 w-3.5" aria-hidden="true" />
@@ -817,6 +921,100 @@ export const StudentDashboard: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Centralized Sitting Password Modal */}
+      {sittingPasswordTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-3xl border border-slate-800 bg-slate-900 p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h3 className="font-bold text-white text-sm">Mật khẩu Ca thi: {sittingPasswordTarget.sittingName}</h3>
+              <button
+                type="button"
+                onClick={() => setSittingPasswordTarget(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+                aria-label="Đóng"
+              >
+                <XCircle className="h-5 w-5" />
+              </button>
+            </div>
+            {roomJoinError && (
+              <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-300">
+                {roomJoinError}
+              </div>
+            )}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleQuickJoinRoom(sittingPasswordTarget.code, sittingPasswordInput.trim());
+              }}
+              className="space-y-4"
+            >
+              <input
+                type="text"
+                required
+                autoFocus
+                value={sittingPasswordInput}
+                onChange={(e) => setSittingPasswordInput(e.target.value)}
+                placeholder="Nhập mật khẩu ca thi..."
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-sm text-white focus:border-indigo-500 focus:outline-none"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSittingPasswordTarget(null)}
+                  className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-700 cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={isJoiningRoom}
+                  className="rounded-xl bg-indigo-600 px-5 py-2 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-50 cursor-pointer"
+                >
+                  {isJoiningRoom ? 'Đang kiểm tra...' : 'Xác nhận vào phòng'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Manual Sitting Exam Choice Modal */}
+      {chooseExamData && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+          <div className="w-full max-w-lg rounded-3xl border border-slate-800 bg-slate-900 p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="font-bold text-white text-sm">Chọn đề thi trong ca: {chooseExamData.sittingName}</h3>
+                <p className="text-[11px] text-slate-400">Vui lòng chọn 1 mã đề để bắt đầu thi.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChooseExamData(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+                aria-label="Đóng"
+              >
+                <XCircle className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="space-y-2 max-h-72 overflow-y-auto">
+              {chooseExamData.choices.map((ch) => (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => handleQuickJoinRoom(chooseExamData.code, chooseExamData.password, ch.id)}
+                  className="w-full text-left rounded-2xl border border-slate-800 bg-slate-950/70 hover:border-indigo-500 hover:bg-indigo-950/30 p-3.5 transition-all flex items-center justify-between gap-3 cursor-pointer"
+                >
+                  <div>
+                    <div className="font-bold text-sm text-white">{ch.title}</div>
+                    <div className="text-[11px] text-slate-400">Thời lượng: {ch.duration_minutes} phút</div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 text-indigo-400 shrink-0" />
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}

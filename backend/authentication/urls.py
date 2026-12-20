@@ -2,6 +2,7 @@ from django.urls import path
 from rest_framework_simplejwt.views import TokenRefreshView
 from .views import (
     CustomTokenObtainPairView,
+    CheckUsernameAvailabilityView,
     RegisterView,
     UserProfileView,
     TeacherApprovalListView,
@@ -23,6 +24,7 @@ from .location_views import ProvinceListView, SchoolListView
 urlpatterns = [
     path('login/', CustomTokenObtainPairView.as_view(), name='token_obtain_pair'),
     path('token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+    path('check-username/', CheckUsernameAvailabilityView.as_view(), name='check_username'),
     path('register/', RegisterView.as_view(), name='register'),
     path('provinces/', ProvinceListView.as_view(), name='province_list'),
     path('schools/', SchoolListView.as_view(), name='school_list'),

@@ -81,10 +81,188 @@ export interface SchoolItem {
 }
 
 export type AccessType = 'PUBLIC' | 'PROTECTED' | 'ASSIGNED';
+export type ExamScope = 'SCHOOL' | 'CLASS' | 'INTER_SCHOOL';
 export type PartType = 'PART_I' | 'PART_II';
 export type Branch = 'COMMON' | 'CS' | 'ICT';
 export type BranchMode = 'SINGLE' | 'BOTH';
 export type Difficulty = 'NB' | 'TH' | 'VD' | 'VDC';
+
+export interface AwardConfig {
+  pct_first: number;
+  pct_second: number;
+  pct_third: number;
+  pct_honorable: number;
+  min_score: number;
+}
+
+export interface AwardSummary {
+  total_candidates: number;
+  total_awards: number;
+  total_award_pct_config: number;
+  total_award_pct_actual: number;
+  quotas: {
+    first: number;
+    second: number;
+    third: number;
+    honorable: number;
+  };
+  counts: {
+    first: number;
+    second: number;
+    third: number;
+    honorable: number;
+  };
+}
+
+export interface SchoolMedalTallyItem {
+  school_name: string;
+  student_count: number;
+  avg_score: number;
+  highest_score: number;
+  first_count: number;
+  second_count: number;
+  third_count: number;
+  honorable_count: number;
+  total_awards: number;
+  award_rate: number;
+}
+
+export interface SchoolComparisonItem {
+  school_name: string;
+  total_submissions: number;
+  average_score: number;
+  part1_avg: number;
+  part2_avg: number;
+  median_score: number;
+  highest_score: number;
+  lowest_score: number;
+  pass_rate: number;
+  first_count: number;
+  second_count: number;
+  third_count: number;
+  honorable_count: number;
+  total_awards: number;
+  team_rank: number;
+}
+
+export interface ThptDistributionBin {
+  range: string;
+  label: string;
+  min: number;
+  max: number;
+  count: number;
+}
+
+export interface ThptBranchStat {
+  count: number;
+  avg_total: number;
+  avg_part2: number;
+  highest_score: number;
+  pass_rate: number;
+}
+
+export interface ThptAnalyticsData {
+  max_scale: number;
+  step_05: number;
+  step_025: number;
+  fine_distribution_05: ThptDistributionBin[];
+  fine_distribution_025: ThptDistributionBin[];
+  median_score: number;
+  std_dev: number;
+  mode_range: string;
+  failing_threshold: number;
+  failing_count: number;
+  failing_rate: number;
+  failing_students: Array<{
+    student_id: number;
+    student_name: string;
+    student_school: string;
+    student_class: string;
+    total_score: number;
+  }>;
+  pass_count: number;
+  pass_rate: number;
+  kha_count: number;
+  kha_rate: number;
+  gioi_count: number;
+  gioi_rate: number;
+  high_9_count: number;
+  high_9_rate: number;
+  perfect_count: number;
+  branch_comparison: {
+    CS: ThptBranchStat;
+    ICT: ThptBranchStat;
+    BOTH: ThptBranchStat;
+  };
+  difficulty_breakdown: Array<{
+    level: string;
+    label: string;
+    question_count: number;
+    avg_correct_rate: number;
+  }>;
+  competency_breakdown: Array<{
+    category: string;
+    label: string;
+    question_count: number;
+    avg_correct_rate: number;
+  }>;
+}
+
+export interface ExamLobbyData {
+  server_time: string;
+  is_open_now: boolean;
+  seconds_until_open: number;
+  existing_in_progress_session_id: number | null;
+  completed_attempts: number;
+  max_attempts: number;
+  sitting?: {
+    id: number;
+    name: string;
+    room_code: string;
+  } | null;
+  exam: {
+    id: number;
+    title: string;
+    description: string;
+    exam_type: 'HSG' | 'TN_THPT' | string;
+    exam_scope: ExamScope;
+    duration_minutes: number;
+    branch_mode: BranchMode;
+    max_tab_violations: number;
+    allow_run_code: boolean;
+    assigned_start_time: string | null;
+    assigned_end_time: string | null;
+    result_release_at: string | null;
+    total_points: number;
+    part1_total_points: number;
+    part2_total_points: number;
+    questions_count: {
+      part1: number;
+      part2_common: number;
+      part2_cs: number;
+      part2_ict: number;
+    };
+  };
+  student: {
+    id: number;
+    username: string;
+    full_name: string;
+    school: string;
+    province: string;
+    class_name: string;
+    student_id: string;
+  };
+}
+
+export interface ProctorActionLogItem {
+  id: number;
+  action_type: string;
+  actor_name: string;
+  student_name: string;
+  student_school: string;
+  details: string;
+  created_at: string;
+}
 
 export interface QuestionOptionMasked {
   id: number;
@@ -165,15 +343,22 @@ export interface ExamInfo {
   };
   access_type?: AccessType;
   access_code?: string;
+  exam_scope?: ExamScope;
+  participating_schools?: string[];
+  assigned_classrooms?: number[];
   is_assigned?: boolean;
   assigned_classes?: string;
   assigned_start_time?: string | null;
   assigned_end_time?: string | null;
+  result_release_at?: string | null;
+  are_results_released?: boolean;
+  award_config?: AwardConfig;
   max_attempts?: number;
   allow_run_code?: boolean;
   show_score_after_test?: boolean;
   show_explanation_after_test?: boolean;
   creator_name?: string;
+  creator_school?: string;
   created_at?: string;
   questions?: any[];
 }
@@ -186,25 +371,103 @@ export interface ExamSitting {
   password?: string;
   creator: number;
   creator_name: string;
+  creator_school?: string;
+  can_control?: boolean;
+  sitting_scope?: ExamScope;
+  participating_schools?: string[];
+  participating_teachers?: number[];
   assigned_classes: string;
   start_time: string | null;
   end_time: string | null;
+  result_release_at?: string | null;
   max_attempts: number;
   allow_run_code: boolean;
   distribution_mode: 'RANDOM' | 'ROUND_ROBIN' | 'MANUAL';
   is_active: boolean;
   show_score_after_test: boolean;
   show_explanation_after_test: boolean;
+  are_results_released?: boolean;
   exams_count: number;
   exams_detail: {
     id: number;
     title: string;
     questions_count: number;
     duration_minutes: number;
+    exam_type?: string;
+    total_points?: number;
   }[];
   total_students: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface SittingResultItem {
+  student_id: number;
+  student_name: string;
+  student_school: string;
+  student_class: string;
+  student_id_code: string;
+  exam_id: number;
+  exam_title: string;
+  session_id: number | null;
+  selected_branch: string;
+  status: 'IN_PROGRESS' | 'SUBMITTED' | 'LOCKED_VIOLATION' | 'NOT_STARTED' | string;
+  is_locked: boolean;
+  lock_reason: string;
+  extra_time_minutes: number;
+  remaining_seconds: number | null;
+  answered_count: number;
+  total_questions: number;
+  progress_percentage: number;
+  total_score: number | null;
+  part1_score: number | null;
+  part2_score: number | null;
+  start_time: string | null;
+  submit_time: string | null;
+  duration_spent_seconds: number | null;
+  duration_spent_display: string;
+  submission_type: string;
+  submission_type_display: string;
+  violation_count: number;
+  rank_overall: number | null;
+  rank_in_school: number | null;
+  award_code: 'FIRST' | 'SECOND' | 'THIRD' | 'HONORABLE' | 'NONE' | string;
+  award_label: string;
+}
+
+export interface SittingExamBreakdownItem {
+  exam_id: number;
+  exam_title: string;
+  total_assigned: number;
+  submitted: number;
+  in_progress: number;
+  locked: number;
+  average_score: number | null;
+  highest_score: number | null;
+  lowest_score: number | null;
+}
+
+export interface SittingResultsSummary {
+  sitting_id: number;
+  sitting_name: string;
+  room_code: string;
+  can_control: boolean;
+  results_released: boolean;
+  result_release_at: string | null;
+  total_assigned: number;
+  total_submitted: number;
+  total_in_progress: number;
+  total_locked: number;
+  total_not_started: number;
+  average_score: number | null;
+  highest_score: number | null;
+  lowest_score: number | null;
+  available_schools: string[];
+  available_classes: string[];
+  award_config: AwardConfig;
+  award_summary: AwardSummary;
+  school_medal_tally: SchoolMedalTallyItem[];
+  exams_breakdown: SittingExamBreakdownItem[];
 }
 
 export interface SittingAssignment {
@@ -358,6 +621,8 @@ export interface ExamSessionDetail {
   student: number;
   student_name: string;
   student_class: string;
+  student_school?: string;
+  result_release_at?: string | null;
   exam: number;
   exam_title: string;
   exam_branch_mode?: 'SINGLE' | 'BOTH';
@@ -398,6 +663,8 @@ export interface QuestionFeedback {
   student: number;
   student_name: string;
   student_class: string;
+  student_school?: string;
+  result_release_at?: string | null;
   exam: number;
   exam_title: string;
   question: number;
@@ -438,6 +705,8 @@ export interface ProctorCandidate {
   full_name: string;
   class_name: string;
   school_id: string;
+  school?: string;
+  province?: string;
   status: 'IN_PROGRESS' | 'SUBMITTED' | 'LOCKED_VIOLATION' | 'CANCELLED';
   status_display: string;
   submission_type?: SubmissionType;
@@ -464,6 +733,17 @@ export interface LiveProctorData {
   exam_title: string;
   duration_minutes: number;
   server_now?: string;
+  can_control?: boolean;
+  available_schools?: string[];
+  available_classes?: string[];
+  schools_summary?: Array<{
+    school: string;
+    total: number;
+    in_progress: number;
+    submitted: number;
+    locked: number;
+  }>;
+  proctor_logs?: ProctorActionLogItem[];
   total_candidates: number;
   in_progress_count: number;
   submitted_count: number;
@@ -544,6 +824,11 @@ export interface ExamAnalyticsData {
   exam_id: number;
   exam_title: string;
   exam_type?: 'HSG' | 'TN_THPT' | string;
+  exam_scope?: ExamScope;
+  can_control?: boolean;
+  results_released?: boolean;
+  result_release_at?: string | null;
+  award_config?: AwardConfig;
   include_student_question_details?: boolean;
   total_submissions: number;
   average_score: number;
@@ -559,10 +844,14 @@ export interface ExamAnalyticsData {
   submission_rate: SubmissionRate;
   per_student_scores: PerStudentScore[];
   per_question_breakdown: QuestionBreakdown[];
+  available_schools?: string[];
+  selected_school?: string;
   available_classes: string[];
   selected_class: string;
   class_student_results: any[];
   classes_comparison: ClassComparisonItem[];
+  schools_comparison?: SchoolComparisonItem[];
+  thpt_analytics?: ThptAnalyticsData | null;
 }
 
 export interface SubmissionRate {
@@ -574,8 +863,14 @@ export interface SubmissionRate {
 export interface PerStudentScore {
   session_id?: number | null;
   student_id: number;
+  student_code?: string;
   student_name: string;
+  student_school?: string;
   student_class: string;
+  rank_overall?: number | null;
+  rank_in_school?: number | null;
+  award_code?: 'FIRST' | 'SECOND' | 'THIRD' | 'HONORABLE' | 'NONE' | string;
+  award_label?: string;
   total_score: number | null;
   cs_total_score?: number | null;
   ict_total_score?: number | null;
@@ -656,6 +951,7 @@ export interface NotStartedStudent {
   student_id: number;
   full_name: string;
   class_name: string;
+  school?: string;
   username: string;
 }
 
@@ -770,8 +1066,11 @@ export interface HsgReportStudentSummary {
   stt: number;
   session_id: number;
   student_id: number;
+  student_code?: string;
   student_name: string;
   username: string;
+  school_name?: string;
+  province?: string;
   class_name: string;
   selected_branch: string;
   effective_branch?: 'CS' | 'ICT' | 'NONE';
@@ -789,6 +1088,10 @@ export interface HsgReportStudentSummary {
   conclusion_formula?: string;
   total_score: number;
   rank: number;
+  rank_overall?: number;
+  rank_in_school?: number;
+  award_code?: 'FIRST' | 'SECOND' | 'THIRD' | 'HONORABLE' | 'NONE' | string;
+  award_label?: string;
   note: string;
 }
 
@@ -910,6 +1213,13 @@ export interface HsgReportData {
   exam_id: number;
   exam_title: string;
   selected_class: string;
+  selected_school?: string;
+  available_schools?: string[];
+  available_classes?: string[];
+  award_scope?: 'ALL' | 'FILTERED' | string;
+  award_config?: AwardConfig;
+  award_summary?: AwardSummary;
+  school_medal_tally?: SchoolMedalTallyItem[];
   student_count: number;
   scoring_rule_text: string;
   max_scales: {

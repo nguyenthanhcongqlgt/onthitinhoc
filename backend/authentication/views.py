@@ -16,25 +16,96 @@ User = get_user_model()
 class CustomTokenObtainPairView(TokenObtainPairView):
     serializer_class = CustomTokenObtainPairSerializer
 
+class CheckUsernameAvailabilityView(APIView):
+    """Kiểm tra trùng username/email tức thì và gợi ý username không dấu từ Họ và tên."""
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        import re
+        import unicodedata
+
+        username = (request.query_params.get('username') or '').strip()
+        email = (request.query_params.get('email') or '').strip()
+        full_name = (request.query_params.get('full_name') or '').strip()
+
+        username_available = True
+        if username:
+            username_available = not User.objects.filter(username__iexact=username).exists()
+
+        email_available = True
+        if email:
+            email_available = not User.objects.filter(email__iexact=email).exists()
+
+        suggested_username = ''
+        if full_name:
+            norm = unicodedata.normalize('NFD', full_name)
+            norm = ''.join(ch for ch in norm if unicodedata.category(ch) != 'Mn')
+            norm = norm.replace('đ', 'd').replace('Đ', 'D').lower()
+            parts = [re.sub(r'[^a-z0-9]', '', p) for p in norm.split()]
+            parts = [p for p in parts if p]
+            if parts:
+                if len(parts) == 1:
+                    base = parts[0]
+                else:
+                    initials = ''.join(p[0] for p in parts[:-1])
+                    base = f"{parts[-1]}_{initials}"
+                candidate = base
+                idx = 1
+                while User.objects.filter(username__iexact=candidate).exists() and idx < 200:
+                    candidate = f"{base}{idx}"
+                    idx += 1
+                suggested_username = candidate
+
+        return Response({
+            "username_available": username_available,
+            "email_available": email_available,
+            "suggested_username": suggested_username,
+            "suggestions": [suggested_username] if suggested_username else [],
+        })
+
+
 class RegisterView(generics.CreateAPIView):
     queryset = User.objects.all()
     serializer_class = RegisterSerializer
     permission_classes = [permissions.AllowAny]
 
     def create(self, request, *args, **kwargs):
+        from .models import ClassRoom
+        from rest_framework_simplejwt.tokens import RefreshToken
+
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
-        user_data = UserSerializer(user).data
-        
-        msg = "Đăng ký thành công!"
-        if user.role == User.Role.TEACHER:
-            msg = "Đăng ký tài khoản Giáo viên thành công. Vui lòng chờ Super Admin (Thầy Công) duyệt trước khi đăng nhập."
 
-        return Response({
+        joined_class_name = None
+        class_code = (request.data.get('class_code') or '').strip().upper()
+        if user.role == User.Role.STUDENT and class_code:
+            classroom = ClassRoom.objects.filter(code__iexact=class_code).first()
+            if classroom:
+                classroom.students.add(user)
+                joined_class_name = classroom.name
+                if not (user.class_name or '').strip():
+                    user.class_name = classroom.name
+                    user.save(update_fields=['class_name'])
+
+        user_data = UserSerializer(user).data
+
+        msg = "Đăng ký thành công!"
+        resp_payload = {
             "message": msg,
-            "user": user_data
-        }, status=status.HTTP_201_CREATED)
+            "user": user_data,
+            "joined_class_name": joined_class_name,
+        }
+        if user.role == User.Role.TEACHER:
+            resp_payload["message"] = "Đăng ký tài khoản Giáo viên thành công. Vui lòng chờ Super Admin duyệt trước khi đăng nhập."
+        else:
+            if joined_class_name:
+                resp_payload["message"] = f"Đăng ký thành công và đã tham gia lớp '{joined_class_name}'!"
+            refresh = RefreshToken.for_user(user)
+            resp_payload["access"] = str(refresh.access_token)
+            resp_payload["refresh"] = str(refresh)
+
+        return Response(resp_payload, status=status.HTTP_201_CREATED)
 
 class UserProfileView(generics.RetrieveUpdateAPIView):
     serializer_class = UserSerializer
@@ -125,66 +196,145 @@ class UserManagementListView(generics.ListCreateAPIView):
 
 class UserBulkImportView(APIView):
     """
-    Super Admin API to bulk import students or teachers.
-    Payload: {"users": [{"username": "...", "full_name": "...", "role": "STUDENT", "class_name": "...", "student_id": "...", "password": "..."}, ...]}
+    API nhập tài khoản hàng loạt:
+    - Super Admin: nhập mọi vai trò, mọi trường.
+    - Giáo viên ACTIVE: chỉ nhập HỌC SINH thuộc đúng trường của mình, tự động sinh SBD
+      theo tiền tố (sbd_prefix) và ghi danh vào lớp học (classroom_id) nếu có.
     """
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        if not (request.user.is_superuser or request.user.role == User.Role.ADMIN):
-            return Response({"detail": "Chỉ có Super Admin mới có quyền nhập người dùng hàng loạt."}, status=status.HTTP_403_FORBIDDEN)
+        import re
+        import secrets
+        from .models import ClassRoom
+        from exams.access_policy import normalize_school_key
+
+        caller = request.user
+        is_admin = bool(caller.is_superuser or caller.role == User.Role.ADMIN)
+        is_active_teacher = bool(caller.role == User.Role.TEACHER and caller.status == User.Status.ACTIVE)
+
+        if not (is_admin or is_active_teacher):
+            return Response(
+                {"detail": "Chỉ có Quản trị viên hoặc Giáo viên đang hoạt động mới có quyền nhập danh sách học sinh."},
+                status=status.HTTP_403_FORBIDDEN
+            )
 
         users_data = request.data.get('users', [])
         if not isinstance(users_data, list) or len(users_data) == 0:
             return Response({"detail": "Danh sách người dùng trống hoặc không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
 
+        classroom_id = request.data.get('classroom_id')
+        target_classroom = None
+        if classroom_id:
+            target_classroom = ClassRoom.objects.filter(id=classroom_id).first()
+            if not target_classroom:
+                return Response({"detail": "Không tìm thấy lớp học được chọn."}, status=status.HTTP_404_NOT_FOUND)
+            if not is_admin and target_classroom.teacher_id != caller.id:
+                return Response({"detail": "Bạn chỉ có thể nhập học sinh vào lớp do chính mình phụ trách."}, status=status.HTTP_403_FORBIDDEN)
+
+        raw_prefix = (request.data.get('sbd_prefix') or '').strip().upper()
+        sbd_prefix = re.sub(r'[^A-Z0-9_-]', '', raw_prefix)
+
+        default_school = (
+            (caller.school or 'THPT Quất Lâm').strip()
+            if not is_admin
+            else (request.data.get('default_school') or caller.school or 'THPT Quất Lâm').strip()
+        )
+        default_province = (
+            (caller.province or '').strip()
+            if not is_admin
+            else (request.data.get('default_province') or caller.province or '').strip()
+        )
+
+        # Prepare SBD collision avoidance set for target school
+        existing_sbds = set()
+        if sbd_prefix:
+            prefix_dash = f"{sbd_prefix}-"
+            norm_def_school = normalize_school_key(default_school)
+            for stu in User.objects.filter(student_id__istartswith=prefix_dash).only('student_id', 'school'):
+                if normalize_school_key(stu.school) == norm_def_school or not is_admin:
+                    existing_sbds.add((stu.student_id or '').strip().upper())
+
+        seq_counter = 1
+
+        def _next_auto_sbd() -> str:
+            nonlocal seq_counter
+            while True:
+                candidate = f"{sbd_prefix}-{seq_counter:03d}"
+                seq_counter += 1
+                if candidate.upper() not in existing_sbds:
+                    existing_sbds.add(candidate.upper())
+                    return candidate
+
         created_count = 0
         updated_count = 0
         errors = []
+        imported_accounts = []
+
+        caller_school_key = normalize_school_key(caller.school or 'THPT Quất Lâm')
 
         for idx, item in enumerate(users_data):
-            # L4: Xử lý null username tránh str(None) -> "None"
             username_raw = item.get('username')
             username = str(username_raw).strip() if username_raw is not None else ''
             if not username:
                 errors.append(f"Dòng {idx + 1}: Thiếu username.")
                 continue
 
-            full_name = str(item.get('full_name', '')).strip()
-            role = str(item.get('role', User.Role.STUDENT)).upper()
-            if role not in [User.Role.ADMIN, User.Role.TEACHER, User.Role.STUDENT]:
+            full_name = str(item.get('full_name', '') or '').strip()
+            if is_admin:
+                role = str(item.get('role', User.Role.STUDENT)).upper()
+                if role not in [User.Role.ADMIN, User.Role.TEACHER, User.Role.STUDENT]:
+                    role = User.Role.STUDENT
+                school = str(item.get('school') or default_school).strip()
+                province = str(item.get('province') or default_province).strip()
+            else:
+                # Teacher is strictly restricted to STUDENT role in their own school
                 role = User.Role.STUDENT
-            
+                school = default_school
+                province = default_province
+
             status_val = User.Status.ACTIVE
-            # H3: Theo dõi password được cung cấp hay tự tạo
             provided_password = item.get('password')
-            raw_password = str(provided_password).strip() if provided_password is not None and provided_password != '' else None
-            class_name = str(item.get('class_name', '')).strip()
-            student_id = str(item.get('student_id', '')).strip()
-            school = str(item.get('school', 'THPT Quất Lâm')).strip()
-            email = str(item.get('email', f"{username}@quatlam.edu.vn")).strip()
-            phone_number = str(item.get('phone_number', '')).strip()
+            raw_password = str(provided_password).strip() if provided_password is not None and str(provided_password).strip() != '' else None
+            class_name = str(item.get('class_name', '') or '').strip()
+            if not class_name and target_classroom:
+                class_name = target_classroom.name
+
+            student_id = str(item.get('student_id', '') or '').strip()
+            if not student_id and sbd_prefix and role == User.Role.STUDENT:
+                student_id = _next_auto_sbd()
+
+            email = str(item.get('email') or f"{username}@local.edu.vn").strip()
+            phone_number = str(item.get('phone_number', '') or '').strip()
 
             user_obj = User.objects.filter(username=username).first()
             if user_obj:
+                if not is_admin:
+                    if user_obj.role != User.Role.STUDENT or normalize_school_key(user_obj.school) != caller_school_key:
+                        errors.append(f"Dòng {idx + 1}: Tài khoản '{username}' đã tồn tại ở trường/vai trò khác, không thể ghi đè.")
+                        continue
                 user_obj.full_name = full_name or user_obj.full_name
-                user_obj.role = role
+                if is_admin:
+                    user_obj.role = role
+                    user_obj.school = school or user_obj.school
+                    user_obj.province = province or user_obj.province
                 user_obj.class_name = class_name or user_obj.class_name
-                user_obj.student_id = student_id or user_obj.student_id
-                user_obj.school = school or user_obj.school
+                if student_id:
+                    user_obj.student_id = student_id
                 user_obj.email = email or user_obj.email
                 user_obj.phone_number = phone_number or user_obj.phone_number
                 user_obj.status = status_val
-                # H3: Chỉ đặt lại mật khẩu khi được cung cấp rõ ràng
                 if raw_password:
                     user_obj.set_password(raw_password)
+                    pwd_display = raw_password
+                else:
+                    pwd_display = '(Giữ nguyên mật khẩu cũ)'
                 user_obj.save()
                 updated_count += 1
             else:
-                # Sinh mật khẩu ngẫu nhiên cho user mới nếu không cung cấp
                 if not raw_password:
-                    import secrets
-                    raw_password = secrets.token_urlsafe(8)
+                    raw_password = secrets.token_urlsafe(6)
+                pwd_display = raw_password
                 user_obj = User.objects.create_user(
                     username=username,
                     email=email,
@@ -195,15 +345,33 @@ class UserBulkImportView(APIView):
                     class_name=class_name,
                     student_id=student_id,
                     school=school,
+                    province=province,
                     phone_number=phone_number
                 )
                 created_count += 1
 
+            if target_classroom and user_obj.role == User.Role.STUDENT:
+                target_classroom.students.add(user_obj)
+
+            imported_accounts.append({
+                "username": user_obj.username,
+                "full_name": user_obj.full_name or user_obj.username,
+                "school": user_obj.school,
+                "province": user_obj.province,
+                "class_name": user_obj.class_name,
+                "student_id": user_obj.student_id,
+                "password_display": pwd_display,
+            })
+
         return Response({
-            "message": f"Nhập dữ liệu thành công! Đã tạo mới {created_count} tài khoản, cập nhật {updated_count} tài khoản.",
+            "message": f"Nhập dữ liệu thành công! Đã tạo mới {created_count} tài khoản, cập nhật {updated_count} tài khoản." + (
+                f" (Bỏ qua {len(errors)} dòng lỗi)" if errors else ""
+            ),
             "created_count": created_count,
             "updated_count": updated_count,
-            "errors": errors
+            "errors": errors,
+            "imported_accounts": imported_accounts,
+            "classroom_name": target_classroom.name if target_classroom else None,
         })
 
 

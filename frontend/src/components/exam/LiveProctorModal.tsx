@@ -27,6 +27,11 @@ import {
   Search,
   Filter,
   ArrowUpDown,
+  Building2,
+  Eye,
+  History,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 
 interface Props {
@@ -40,6 +45,9 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
   const [error, setError] = useState<string>('');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'IN_PROGRESS' | 'SUBMITTED' | 'LOCKED_VIOLATION'>('ALL');
+  const [schoolFilter, setSchoolFilter] = useState<string>('ALL');
+  const [classFilter, setClassFilter] = useState<string>('ALL');
+  const [showLogs, setShowLogs] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<'newest' | 'remaining_asc' | 'progress_desc' | 'score_desc'>('newest');
   const [fetchedAtMs, setFetchedAtMs] = useState<number>(() => Date.now());
   const [tickDeltaSec, setTickDeltaSec] = useState<number>(0);
@@ -185,14 +193,18 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
 
   const filteredCandidates = (data?.candidates || [])
     .filter((c) => {
+      const q = searchTerm.toLowerCase();
       const matchesSearch =
-        c.full_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        c.username.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        c.school_id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        c.class_name.toLowerCase().includes(searchTerm.toLowerCase());
+        c.full_name.toLowerCase().includes(q) ||
+        c.username.toLowerCase().includes(q) ||
+        c.school_id.toLowerCase().includes(q) ||
+        c.class_name.toLowerCase().includes(q) ||
+        (c.school || '').toLowerCase().includes(q);
 
       const matchesStatus = statusFilter === 'ALL' || c.status === statusFilter;
-      return matchesSearch && matchesStatus;
+      const matchesSchool = schoolFilter === 'ALL' || (c.school || 'THPT Quất Lâm') === schoolFilter;
+      const matchesClass = classFilter === 'ALL' || c.class_name === classFilter;
+      return matchesSearch && matchesStatus && matchesSchool && matchesClass;
     })
     .sort((a, b) => {
       if (sortBy === 'remaining_asc') {
@@ -221,9 +233,15 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
               <Shield className="h-5 w-5 animate-pulse" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-lg font-bold text-white">Giám Sát Trực Tiếp Phòng Thi (Live Proctor)</h3>
                 <span className="flex h-2.5 w-2.5 rounded-full bg-emerald-500 animate-ping" />
+                {data && data.can_control === false && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-300">
+                    <Eye className="h-3 w-3" />
+                    Chế độ Giám sát (Chỉ xem)
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-400">
                 Đề thi: <span className="font-semibold text-blue-400">{data?.exam_title || 'Đang tải...'}</span>
@@ -265,6 +283,37 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
           </div>
         )}
 
+        {/* Multi-school Summary Chips */}
+        {data?.schools_summary && data.schools_summary.length > 1 && (
+          <div className="flex flex-wrap items-center gap-2 pt-3">
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-400">
+              <Building2 className="h-3.5 w-3.5 text-indigo-400" />
+              Theo trường:
+            </span>
+            {data.schools_summary.map((ss) => {
+              const active = schoolFilter === ss.school;
+              return (
+                <button
+                  key={ss.school}
+                  type="button"
+                  onClick={() => setSchoolFilter(active ? 'ALL' : ss.school)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'border-indigo-500 bg-indigo-500/20 text-indigo-200'
+                      : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  <span>{ss.school}</span>
+                  <span className="font-mono text-[10px] text-slate-400">
+                    {ss.submitted}/{ss.total}
+                    {ss.locked > 0 ? ` • ${ss.locked} khóa` : ''}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Search & Filters */}
         <div className="flex flex-wrap items-center justify-between gap-3 py-3">
           <div className="relative flex-1 min-w-[200px]">
@@ -272,7 +321,7 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Tìm theo tên học sinh, SBD, lớp..."
+              placeholder="Tìm theo tên học sinh, trường, SBD, lớp..."
               className="w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3.5 py-2 pl-9 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
             />
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
@@ -280,6 +329,30 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <Filter className="h-3.5 w-3.5 text-slate-400" />
+            {data?.available_schools && data.available_schools.length > 0 && (
+              <select
+                value={schoolFilter}
+                onChange={(e) => setSchoolFilter(e.target.value)}
+                className="rounded-xl border border-slate-700 bg-slate-950/80 px-2.5 py-2 text-xs text-slate-300 focus:outline-none focus:border-indigo-500"
+              >
+                <option value="ALL">Tất cả trường ({data.available_schools.length})</option>
+                {data.available_schools.map((sc) => (
+                  <option key={sc} value={sc}>{sc}</option>
+                ))}
+              </select>
+            )}
+            {data?.available_classes && data.available_classes.length > 0 && (
+              <select
+                value={classFilter}
+                onChange={(e) => setClassFilter(e.target.value)}
+                className="rounded-xl border border-slate-700 bg-slate-950/80 px-2.5 py-2 text-xs text-slate-300 focus:outline-none focus:border-blue-500"
+              >
+                <option value="ALL">Tất cả lớp</option>
+                {data.available_classes.map((cl) => (
+                  <option key={cl} value={cl}>{cl}</option>
+                ))}
+              </select>
+            )}
             <select
               value={statusFilter}
               onChange={(e: any) => setStatusFilter(e.target.value)}
@@ -385,10 +458,17 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-slate-400 mt-0.5">
-                        {c.class_name} • SBD: <span className="font-mono text-slate-300">{c.school_id}</span>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400 mt-0.5">
+                        {c.school && (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-300">
+                            <Building2 className="h-2.5 w-2.5" />
+                            {c.school}
+                          </span>
+                        )}
+                        <span>{c.class_name}</span>
+                        <span>• SBD: <span className="font-mono text-slate-300">{c.school_id}</span></span>
                         {c.extra_time_minutes > 0 && (
-                          <span className="ml-2 text-amber-400 font-bold">+{c.extra_time_minutes}p gia hạn</span>
+                          <span className="text-amber-400 font-bold">+{c.extra_time_minutes}p gia hạn</span>
                         )}
                       </div>
                       {isLocked && c.lock_reason && (
@@ -492,45 +572,86 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
                   </div>
 
                   {/* Live Controls */}
-                  <div className="flex items-center gap-1.5 self-end sm:self-center">
-                    {isLocked && (
-                      <button
-                        onClick={() => handleUnlock(c)}
-                        disabled={actionLoadingId === c.session_id}
-                        className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 transition-colors shadow-sm disabled:opacity-50"
-                      >
-                        <Unlock className="h-3 w-3" />
-                        Mở Khóa
-                      </button>
-                    )}
-
-                    {!isDone && (
-                      <>
+                  {data?.can_control !== false && (
+                    <div className="flex items-center gap-1.5 self-end sm:self-center">
+                      {isLocked && (
                         <button
-                          onClick={() => handleAddExtraTime(c)}
+                          onClick={() => handleUnlock(c)}
                           disabled={actionLoadingId === c.session_id}
-                          className="flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-500/20 transition-colors disabled:opacity-50"
+                          className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 transition-colors shadow-sm disabled:opacity-50 cursor-pointer"
                         >
-                          <PlusCircle className="h-3 w-3" />
-                          +Thời gian
+                          <Unlock className="h-3 w-3" />
+                          Mở Khóa
                         </button>
+                      )}
 
-                        <button
-                          onClick={() => handleForceSubmit(c)}
-                          disabled={actionLoadingId === c.session_id}
-                          className="flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-bold text-red-400 hover:bg-red-500/20 transition-colors disabled:opacity-50"
-                        >
-                          <Send className="h-3 w-3" />
-                          Thu bài
-                        </button>
-                      </>
-                    )}
-                  </div>
+                      {!isDone && (
+                        <>
+                          <button
+                            onClick={() => handleAddExtraTime(c)}
+                            disabled={actionLoadingId === c.session_id}
+                            className="flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-500/20 transition-colors disabled:opacity-50 cursor-pointer"
+                          >
+                            <PlusCircle className="h-3 w-3" />
+                            +Thời gian
+                          </button>
+
+                          <button
+                            onClick={() => handleForceSubmit(c)}
+                            disabled={actionLoadingId === c.session_id}
+                            className="flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-bold text-red-400 hover:bg-red-500/20 transition-colors disabled:opacity-50 cursor-pointer"
+                          >
+                            <Send className="h-3 w-3" />
+                            Thu bài
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })
           )}
         </div>
+
+        {/* Collapsible Proctor Action Logs */}
+        {data?.proctor_logs && data.proctor_logs.length > 0 && (
+          <div className="mt-3 pt-3 border-t border-slate-800 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowLogs((prev) => !prev)}
+              className="w-full flex items-center justify-between text-xs font-bold text-slate-300 hover:text-white transition-colors cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <History className="h-3.5 w-3.5 text-blue-400" />
+                Nhật ký tác động coi thi ({data.proctor_logs.length})
+              </span>
+              {showLogs ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            </button>
+            {showLogs && (
+              <div className="mt-2 max-h-36 overflow-y-auto custom-scrollbar space-y-1.5 pr-1">
+                {data.proctor_logs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-[11px]"
+                  >
+                    <div className="text-slate-300">
+                      <span className="font-semibold text-blue-300">{log.actor_name}</span>{' '}
+                      <span className="text-slate-400">•</span>{' '}
+                      <span className="font-mono text-amber-300">{log.action_type}</span>{' '}
+                      <span className="text-slate-400">→</span>{' '}
+                      <span className="font-semibold text-slate-100">{log.student_name}</span>
+                      {log.details && <span className="text-slate-400"> ({log.details})</span>}
+                    </div>
+                    <span className="font-mono text-[10px] text-slate-500">
+                      {formatTimeShort(log.created_at)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <ConfirmModal

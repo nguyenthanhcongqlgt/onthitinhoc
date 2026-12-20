@@ -91,6 +91,7 @@ class QuestionSerializer(serializers.ModelSerializer):
 class ExamSerializer(serializers.ModelSerializer):
     questions_count = serializers.SerializerMethodField()
     creator_name = serializers.ReadOnlyField(source='creator.full_name')
+    creator_school = serializers.ReadOnlyField(source='creator.school')
     exam_type_display = serializers.CharField(source='get_exam_type_display', read_only=True)
     is_owner = serializers.SerializerMethodField()
     is_shared = serializers.SerializerMethodField()
@@ -98,24 +99,30 @@ class ExamSerializer(serializers.ModelSerializer):
     folder_name = serializers.ReadOnlyField(source='folder.name')
     folder_color = serializers.ReadOnlyField(source='folder.color')
     folder_path = serializers.SerializerMethodField()
+    are_results_released = serializers.SerializerMethodField()
 
     class Meta:
         model = Exam
         fields = [
             'id', 'title', 'description', 'folder', 'folder_name', 'folder_path', 'folder_color',
             'exam_type', 'exam_type_display',
-            'creator', 'creator_name', 'is_owner', 'is_shared',
+            'creator', 'creator_name', 'creator_school', 'is_owner', 'is_shared',
             'is_shared_with_all_teachers', 'shared_teachers_count',
             'duration_minutes', 'access_type', 'access_code', 'allowed_classes',
-            'is_active', 'is_assigned', 'assigned_classes', 'assigned_start_time',
+            'is_active', 'is_assigned', 'assigned_classes', 'assigned_classrooms', 'assigned_start_time',
             'assigned_end_time', 'max_attempts', 'allow_run_code', 'show_score_after_test', 'show_explanation_after_test',
+            'exam_scope', 'participating_schools', 'result_release_at', 'are_results_released', 'award_config',
             'branch_mode',
             'max_tab_violations', 'shuffle_questions', 'shuffle_options',
             'part1_total_points', 'part2_total_points', 'total_points',
             'part1_point_per_question', 'matrix_preset', 'part2_matrix_rules',
             'questions_count', 'created_at', 'updated_at'
         ]
-        read_only_fields = ['id', 'creator', 'creator_name', 'is_owner', 'is_shared', 'shared_teachers_count', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'creator', 'creator_name', 'creator_school', 'is_owner', 'is_shared', 'shared_teachers_count', 'created_at', 'updated_at']
+
+    def get_are_results_released(self, obj) -> dict:
+        score_ok, explain_ok = obj.are_results_released()
+        return {'score': score_ok, 'explanation': explain_ok}
 
     def get_folder_path(self, obj) -> str:
         return obj.folder.get_full_path() if obj.folder else ''
@@ -240,6 +247,9 @@ class SittingAssignmentSerializer(serializers.ModelSerializer):
 
 class ExamSittingSerializer(serializers.ModelSerializer):
     creator_name = serializers.ReadOnlyField(source='creator.full_name')
+    creator_school = serializers.SerializerMethodField()
+    can_control = serializers.SerializerMethodField()
+    are_results_released = serializers.SerializerMethodField()
     exams_count = serializers.SerializerMethodField()
     exams_detail = serializers.SerializerMethodField()
     total_students = serializers.SerializerMethodField()
@@ -251,15 +261,33 @@ class ExamSittingSerializer(serializers.ModelSerializer):
         model = ExamSitting
         fields = [
             'id', 'name', 'description', 'room_code', 'password',
-            'creator', 'creator_name', 'assigned_classes',
+            'creator', 'creator_name', 'creator_school', 'can_control',
+            'assigned_classes',
             'start_time', 'end_time', 'max_attempts', 'allow_run_code',
             'distribution_mode', 'is_active',
             'show_score_after_test', 'show_explanation_after_test',
+            'are_results_released',
+            'sitting_scope', 'participating_schools', 'participating_teachers', 'result_release_at',
             'exams_count', 'exams_detail', 'total_students',
             'exam_ids',
             'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'creator', 'room_code', 'created_at', 'updated_at']
+
+    def get_creator_school(self, obj):
+        if obj.creator and (getattr(obj.creator, 'school', '') or '').strip():
+            return obj.creator.school.strip()
+        return 'THPT Quất Lâm'
+
+    def get_can_control(self, obj):
+        request = self.context.get('request')
+        if not request or not request.user.is_authenticated:
+            return False
+        from .access_policy import can_teacher_control_sitting
+        return can_teacher_control_sitting(request.user, obj)
+
+    def get_are_results_released(self, obj):
+        return bool(obj.are_results_released()[0])
 
     def get_exams_count(self, obj):
         prefetched = getattr(obj, '_prefetched_objects_cache', {})
@@ -274,6 +302,8 @@ class ExamSittingSerializer(serializers.ModelSerializer):
                 'title': e.title,
                 'questions_count': getattr(e, '_q_total', None) if getattr(e, '_q_total', None) is not None else e.questions.count(),
                 'duration_minutes': e.duration_minutes,
+                'exam_type': getattr(e, 'exam_type', 'HSG'),
+                'total_points': float(getattr(e, 'total_points', 20.0) or 0.0),
             }
             for e in obj.exams.all()
         ]

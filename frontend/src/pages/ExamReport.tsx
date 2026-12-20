@@ -8,6 +8,9 @@ import { QuestionBreakdownChart } from '../components/exam/charts/QuestionBreakd
 import { QuestionStudentDetailPanel } from '../components/exam/charts/QuestionStudentDetailPanel';
 import { StudentExamTrackingModal } from '../components/exam/StudentExamTrackingModal';
 import { HsgReportPanel } from '../components/exam/HsgReportPanel';
+import { ThptReportPanel } from '../components/exam/ThptReportPanel';
+import { ExamOfficialReportPrintModal } from '../components/exam/ExamOfficialReportPrintModal';
+import { useAuth } from '../context/AuthContext';
 import { formatDurationCompact, formatTimeShort, getSubmissionBadgeMeta } from '../utils/examTimeUtils';
 import { toast } from 'sonner';
 import {
@@ -32,34 +35,47 @@ import {
   Clock,
   RefreshCw,
   Copy,
+  Building2,
+  Printer,
+  Lock,
+  Unlock,
+  UserX,
+  GraduationCap,
 } from 'lucide-react';
 
 export const ExamReport: React.FC = () => {
   const { examId } = useParams<{ examId: string }>();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [data, setData] = useState<ExamAnalyticsData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
+  const [selectedSchool, setSelectedSchool] = useState('ALL');
   const [selectedClass, setSelectedClass] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'COMPLETED' | 'NOT_STARTED' | 'IN_PROGRESS'>('ALL');
   const [sortBy, setSortBy] = useState<'score_desc' | 'score_asc' | 'name'>('score_desc');
   const [isReminding, setIsReminding] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [isExportingAbsent, setIsExportingAbsent] = useState(false);
   const [isRegrading, setIsRegrading] = useState(false);
+  const [isTogglingRelease, setIsTogglingRelease] = useState(false);
+  const [showPrintModal, setShowPrintModal] = useState(false);
   const [showClassComparison, setShowClassComparison] = useState(false);
   const [trackingStudent, setTrackingStudent] = useState<{ id: number; name: string } | null>(null);
-  const [reportMode, setReportMode] = useState<'OVERVIEW' | 'HSG'>('OVERVIEW');
+  const [reportMode, setReportMode] = useState<'OVERVIEW' | 'HSG' | 'THPT'>('OVERVIEW');
   const [pinnedQuestionId, setPinnedQuestionId] = useState<number | null>(null);
   const [expandedAnalysisQid, setExpandedAnalysisQid] = useState<number | null>(null);
 
-  const fetchAnalytics = useCallback(async (classFilter?: string) => {
+  const fetchAnalytics = useCallback(async (classFilter?: string, schoolFilter?: string) => {
     if (!examId) return;
     setIsLoading(true);
     setError('');
     try {
-      const params = classFilter && classFilter !== 'ALL' ? `?class_name=${classFilter}` : '';
-      const res = await examsApi.getExamAnalytics(Number(examId), params);
+      const paramsObj: { class_name?: string; school?: string } = {};
+      if (classFilter && classFilter !== 'ALL') paramsObj.class_name = classFilter;
+      if (schoolFilter && schoolFilter !== 'ALL') paramsObj.school = schoolFilter;
+      const res = await examsApi.getExamAnalytics(Number(examId), paramsObj);
       setData(res);
     } catch (err: any) {
       setError(err.response?.data?.detail || 'Không thể tải dữ liệu phân tích.');
@@ -71,8 +87,8 @@ export const ExamReport: React.FC = () => {
   useEffect(() => {
     setPinnedQuestionId(null);
     setExpandedAnalysisQid(null);
-    fetchAnalytics(selectedClass);
-  }, [fetchAnalytics, selectedClass]);
+    fetchAnalytics(selectedClass, selectedSchool);
+  }, [fetchAnalytics, selectedClass, selectedSchool]);
 
   const handleRemindStudents = async () => {
     if (!examId) return;
@@ -93,7 +109,7 @@ export const ExamReport: React.FC = () => {
     try {
       const res = await assessmentApi.regradeExam(Number(examId));
       toast.success(res.message || 'Đã chấm lại điểm cho toàn bộ bài thi!');
-      await fetchAnalytics(selectedClass);
+      await fetchAnalytics(selectedClass, selectedSchool);
     } catch (err: any) {
       toast.error(err.response?.data?.detail || 'Không thể chấm lại bài thi.');
     } finally {
@@ -101,24 +117,72 @@ export const ExamReport: React.FC = () => {
     }
   };
 
+  const handleToggleReleaseResults = async () => {
+    if (!examId || !data) return;
+    setIsTogglingRelease(true);
+    try {
+      const nextRelease = !data.results_released;
+      await examsApi.releaseResults(Number(examId), { release: nextRelease });
+      toast.success(
+        nextRelease
+          ? 'Đã công bố điểm số cho học sinh!'
+          : 'Đã tạm khóa hiển thị điểm số cho học sinh!'
+      );
+      await fetchAnalytics(selectedClass, selectedSchool);
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || 'Không thể thay đổi trạng thái công bố điểm.');
+    } finally {
+      setIsTogglingRelease(false);
+    }
+  };
+
   const handleExportExcel = async () => {
     if (!examId) return;
     setIsExporting(true);
     try {
-      const blob = await examsApi.exportExcel(Number(examId));
+      const blob = await examsApi.exportExcel(Number(examId), {
+        school: selectedSchool !== 'ALL' ? selectedSchool : undefined,
+        class_name: selectedClass !== 'ALL' ? selectedClass : undefined,
+        mode: 'full',
+      });
       const url = window.URL.createObjectURL(new Blob([blob]));
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `bang_diem_${examId}.xlsx`);
+      link.setAttribute('download', `bang_diem_tong_hop_${examId}.xlsx`);
       document.body.appendChild(link);
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
-      toast.success('Đã tải xuống bảng điểm Excel!');
+      toast.success('Đã tải xuống bảng điểm Excel (3 sheet)!');
     } catch (err: any) {
       toast.error('Không thể xuất file Excel.');
     } finally {
       setIsExporting(false);
+    }
+  };
+
+  const handleExportAbsentExcel = async () => {
+    if (!examId) return;
+    setIsExportingAbsent(true);
+    try {
+      const blob = await examsApi.exportExcel(Number(examId), {
+        school: selectedSchool !== 'ALL' ? selectedSchool : undefined,
+        class_name: selectedClass !== 'ALL' ? selectedClass : undefined,
+        mode: 'absent_only',
+      });
+      const url = window.URL.createObjectURL(new Blob([blob]));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `ds_vang_thi_${examId}.xlsx`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success('Đã tải xuống danh sách học sinh vắng thi!');
+    } catch {
+      toast.error('Không thể xuất danh sách vắng thi.');
+    } finally {
+      setIsExportingAbsent(false);
     }
   };
 
@@ -133,7 +197,9 @@ export const ExamReport: React.FC = () => {
       filtered = filtered.filter(
         (s) =>
           s.student_name.toLowerCase().includes(q) ||
-          s.student_class.toLowerCase().includes(q)
+          s.student_class.toLowerCase().includes(q) ||
+          (s.student_code || '').toLowerCase().includes(q) ||
+          (s.student_school || '').toLowerCase().includes(q)
       );
     }
 
@@ -243,6 +309,43 @@ export const ExamReport: React.FC = () => {
             </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
+            {data.available_schools && data.available_schools.length > 0 && (
+              <div className="flex items-center gap-1.5 bg-slate-800 border border-indigo-500/40 rounded-lg px-2.5 py-1.5">
+                <Building2 className="h-3.5 w-3.5 text-indigo-400" />
+                <select
+                  value={selectedSchool}
+                  onChange={(e) => {
+                    setSelectedSchool(e.target.value);
+                    setSelectedClass('ALL');
+                  }}
+                  className="bg-transparent text-xs font-semibold text-slate-200 focus:outline-none max-w-[180px]"
+                  aria-label="Lọc theo trường"
+                >
+                  <option value="ALL" className="bg-slate-900">Tất cả trường ({data.available_schools.length})</option>
+                  {data.available_schools.map((sc) => (
+                    <option key={sc} value={sc} className="bg-slate-900">
+                      {sc}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {user?.school &&
+              data.available_schools &&
+              data.available_schools.length > 1 &&
+              data.available_schools.includes(user.school) && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedSchool(selectedSchool === user.school ? 'ALL' : user.school)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                    selectedSchool === user.school
+                      ? 'bg-indigo-600 border-indigo-500 text-white'
+                      : 'bg-indigo-500/10 border-indigo-500/30 text-indigo-300 hover:bg-indigo-500/20'
+                  }`}
+                >
+                  Trường của tôi
+                </button>
+              )}
             {data.available_classes && data.available_classes.length > 0 && (
               <div className="flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5">
                 <Filter className="h-3.5 w-3.5 text-slate-400" />
@@ -261,19 +364,39 @@ export const ExamReport: React.FC = () => {
                 </select>
               </div>
             )}
+            {data.can_control && (
+              <button
+                type="button"
+                onClick={handleToggleReleaseResults}
+                disabled={isTogglingRelease}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer ${
+                  data.results_released
+                    ? 'bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 border-amber-500/30'
+                    : 'bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 border-emerald-500/30'
+                }`}
+                title="Bật hoặc tạm khóa quyền xem điểm số của học sinh"
+              >
+                {data.results_released ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                {isTogglingRelease
+                  ? 'Đang cập nhật...'
+                  : data.results_released
+                  ? 'Khóa điểm tạm thời'
+                  : 'Công bố điểm ngay'}
+              </button>
+            )}
             <button
               onClick={handleRegradeAll}
               disabled={isRegrading}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500/10 text-indigo-300 hover:bg-indigo-500/20 border border-indigo-500/30 text-xs font-bold transition-colors disabled:opacity-50"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500/10 text-indigo-300 hover:bg-indigo-500/20 border border-indigo-500/30 text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer"
               title="Tính toán lại điểm số cho tất cả bài đã nộp theo quy chuẩn mới"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isRegrading ? 'animate-spin' : ''}`} />
-              {isRegrading ? 'Đang chấm lại...' : 'Chấm lại điểm'}
+              {isRegrading ? 'Đang chấm lại...' : 'Chấm lại'}
             </button>
             <button
               onClick={handleRemindStudents}
               disabled={isReminding}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 border border-amber-500/30 text-xs font-bold transition-colors disabled:opacity-50"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 border border-amber-500/30 text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer"
             >
               <Bell className="h-3.5 w-3.5" />
               {isReminding ? 'Đang kiểm tra...' : 'Nhắc HS chưa làm'}
@@ -281,22 +404,41 @@ export const ExamReport: React.FC = () => {
             <button
               onClick={handleExportExcel}
               disabled={isExporting}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 border border-emerald-500/30 text-xs font-bold transition-colors disabled:opacity-50"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 border border-emerald-500/30 text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer"
+              title="Xuất bảng điểm tổng hợp Excel gồm 3 sheet"
             >
               <Download className="h-3.5 w-3.5" />
-              {isExporting ? 'Đang xuất...' : 'Xuất Excel'}
+              {isExporting ? 'Đang xuất...' : 'Xuất Excel (3 sheet)'}
+            </button>
+            <button
+              onClick={handleExportAbsentExcel}
+              disabled={isExportingAbsent}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-rose-500/10 text-rose-300 hover:bg-rose-500/20 border border-rose-500/30 text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer"
+              title="Xuất riêng danh sách thí sinh vắng thi"
+            >
+              <UserX className="h-3.5 w-3.5" />
+              {isExportingAbsent ? 'Đang xuất...' : 'DS Vắng'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPrintModal(true)}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700 text-xs font-bold transition-colors cursor-pointer"
+              title="Xem trước và in Biên bản Tổng hợp kết quả khổ A4 / PDF"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              In Biên bản A4
             </button>
           </div>
         </div>
       </div>
 
       <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
-        {/* Mode Switcher: Tổng quan vs Báo cáo Đội tuyển HSG */}
+        {/* Mode Switcher: Tổng quan vs HSG (Xét giải % động) vs TN THPT */}
         <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900/90 p-2 rounded-2xl border border-slate-800">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setReportMode('OVERVIEW')}
-              className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+              className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 reportMode === 'OVERVIEW'
                   ? 'bg-blue-600 text-white shadow'
                   : 'text-slate-400 hover:text-white hover:bg-slate-800'
@@ -307,29 +449,61 @@ export const ExamReport: React.FC = () => {
             </button>
             <button
               onClick={() => setReportMode('HSG')}
-              className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+              className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 reportMode === 'HSG'
                   ? 'bg-indigo-600 text-white shadow'
                   : 'text-indigo-300 hover:bg-indigo-500/10'
               }`}
             >
               <Award className="h-4 w-4 text-amber-400" />
-              Báo cáo Chuyên sâu HSG (5 Bảng + Đề xuất Kiến thức)
+              Báo cáo & Xét giải HSG (% động)
+            </button>
+            <button
+              onClick={() => setReportMode('THPT')}
+              className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                reportMode === 'THPT'
+                  ? 'bg-emerald-600 text-white shadow'
+                  : 'text-emerald-300 hover:bg-emerald-500/10'
+              }`}
+            >
+              <GraduationCap className="h-4 w-4" />
+              Phổ điểm & Thống kê TN THPT
             </button>
           </div>
-          {selectedClass !== 'ALL' && (
-            <span className="text-xs text-blue-300 px-3">
-              Đang lọc theo lớp: <strong>{selectedClass}</strong>
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2 text-xs px-2">
+            {selectedSchool !== 'ALL' && (
+              <span className="rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2 py-1 text-indigo-300">
+                Trường: <strong>{selectedSchool}</strong>
+              </span>
+            )}
+            {selectedClass !== 'ALL' && (
+              <span className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-2 py-1 text-blue-300">
+                Lớp: <strong>{selectedClass}</strong>
+              </span>
+            )}
+          </div>
         </div>
 
         {reportMode === 'HSG' ? (
           <HsgReportPanel
             examId={Number(examId)}
             selectedClass={selectedClass}
+            selectedSchool={selectedSchool}
+            canControl={data.can_control}
             onSelectStudent={(id, name) => setTrackingStudent({ id, name })}
           />
+        ) : reportMode === 'THPT' ? (
+          data.thpt_analytics ? (
+            <ThptReportPanel
+              thptAnalytics={data.thpt_analytics}
+              averageScore={data.average_score}
+              totalSubmissions={data.total_submissions}
+            />
+          ) : (
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-12 text-center text-slate-400 text-sm">
+              Chưa có đủ dữ liệu nộp bài để hiển thị phổ điểm & thống kê chuyên sâu TN THPT.
+            </div>
+          )
         ) : (
           <>
         {/* Row 1: KPI Cards */}
@@ -520,9 +694,11 @@ export const ExamReport: React.FC = () => {
                 <tr className="border-b border-slate-800 text-slate-400 uppercase text-[10px]">
                   <th className="pb-2.5 font-bold">STT</th>
                   <th className="pb-2.5 font-bold">Họ và tên</th>
+                  <th className="pb-2.5 font-bold">Trường</th>
                   <th className="pb-2.5 font-bold">Lớp</th>
                   <th className="pb-2.5 font-bold text-center">Lần làm</th>
                   <th className="pb-2.5 font-bold text-center">Điểm số</th>
+                  <th className="pb-2.5 font-bold text-center">Hạng / Giải</th>
                   <th className="pb-2.5 font-bold text-center">Trạng thái & Nộp bài</th>
                   <th className="pb-2.5 font-bold text-center">Thời gian làm</th>
                   <th className="pb-2.5 font-bold text-center">Vi phạm</th>
@@ -538,11 +714,17 @@ export const ExamReport: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setTrackingStudent({ id: student.student_id, name: student.student_name })}
-                        className="text-left hover:text-blue-400 hover:underline transition-colors"
+                        className="text-left hover:text-blue-400 hover:underline transition-colors cursor-pointer"
                         title="Bấm để tra cứu tất cả bài đã làm / chưa làm của học sinh này"
                       >
                         {student.student_name}
                       </button>
+                      {student.student_code && (
+                        <div className="text-[10px] font-mono text-indigo-300">SBD: {student.student_code}</div>
+                      )}
+                    </td>
+                    <td className="py-2.5 text-[11px] text-slate-300 whitespace-nowrap">
+                      {student.student_school || 'THPT Quất Lâm'}
                     </td>
                     <td className="py-2.5 text-slate-400">{student.student_class}</td>
                     <td className="py-2.5 text-center">{student.attempts_count}</td>
@@ -582,6 +764,32 @@ export const ExamReport: React.FC = () => {
                                 <strong className="text-purple-300">{student.ict_total_score}</strong>
                               </div>
                             )
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-slate-600">—</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 text-center whitespace-nowrap">
+                      {student.rank_overall ? (
+                        <div className="flex flex-col items-center gap-0.5">
+                          <span className="font-mono text-[11px] font-bold text-indigo-300">
+                            #{student.rank_overall}
+                          </span>
+                          {student.award_code && student.award_code !== 'NONE' && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded border text-[9px] font-bold ${
+                                student.award_code === 'FIRST'
+                                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                                  : student.award_code === 'SECOND'
+                                  ? 'bg-slate-300/20 text-slate-200 border-slate-400/40'
+                                  : student.award_code === 'THIRD'
+                                  ? 'bg-orange-500/20 text-orange-300 border-orange-500/40'
+                                  : 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+                              }`}
+                            >
+                              {student.award_label}
+                            </span>
                           )}
                         </div>
                       ) : (
@@ -720,6 +928,57 @@ export const ExamReport: React.FC = () => {
             })}
           </div>
         </div>
+
+        {/* Row 5.5: Cross-School Comparison (if available) */}
+        {data.schools_comparison && data.schools_comparison.length > 0 && (
+          <div className="rounded-2xl border border-indigo-500/30 bg-slate-900/80 p-5 space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-2">
+              <Building2 className="h-4 w-4 text-indigo-400" />
+              Đối sánh Chất lượng giữa các Trường ({data.schools_comparison.length} đơn vị)
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-800 text-[10px] uppercase text-slate-400">
+                    <th className="py-2 pr-2">Hạng đoàn</th>
+                    <th className="py-2 pr-3">Trường</th>
+                    <th className="py-2 text-center">Số bài nộp</th>
+                    <th className="py-2 text-center">Điểm TB</th>
+                    <th className="py-2 text-center">TB P.I</th>
+                    <th className="py-2 text-center">TB P.II</th>
+                    <th className="py-2 text-center">Trung vị</th>
+                    <th className="py-2 text-center">Cao nhất</th>
+                    <th className="py-2 text-center">Tỷ lệ Đạt</th>
+                    <th className="py-2 text-center">Nhất / Nhì / Ba / KK</th>
+                    <th className="py-2 text-center">Tổng giải</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60 text-slate-200">
+                  {data.schools_comparison.map((sc) => (
+                    <tr key={sc.school_name} className="hover:bg-slate-800/40">
+                      <td className="py-2 pr-2 font-mono text-indigo-300 font-bold">#{sc.team_rank}</td>
+                      <td className="py-2 pr-3 font-semibold text-white">{sc.school_name}</td>
+                      <td className="py-2 text-center">{sc.total_submissions}</td>
+                      <td className="py-2 text-center font-mono font-bold text-blue-300">{sc.average_score.toFixed(2)}</td>
+                      <td className="py-2 text-center font-mono text-slate-300">{sc.part1_avg.toFixed(2)}</td>
+                      <td className="py-2 text-center font-mono text-slate-300">{sc.part2_avg.toFixed(2)}</td>
+                      <td className="py-2 text-center font-mono text-slate-300">{sc.median_score.toFixed(2)}</td>
+                      <td className="py-2 text-center font-mono text-emerald-300">{sc.highest_score.toFixed(2)}</td>
+                      <td className="py-2 text-center font-mono">{sc.pass_rate}%</td>
+                      <td className="py-2 text-center font-mono text-[11px]">
+                        <span className="text-amber-300">{sc.first_count}</span> /{' '}
+                        <span className="text-slate-200">{sc.second_count}</span> /{' '}
+                        <span className="text-orange-300">{sc.third_count}</span> /{' '}
+                        <span className="text-sky-300">{sc.honorable_count}</span>
+                      </td>
+                      <td className="py-2 text-center font-black text-emerald-300">{sc.total_awards}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
 
         {/* Row 6: Class Comparison (if available) */}
         {data.classes_comparison && data.classes_comparison.length > 0 && (
@@ -940,6 +1199,15 @@ export const ExamReport: React.FC = () => {
           studentId={trackingStudent.id}
           studentNameHint={trackingStudent.name}
           onClose={() => setTrackingStudent(null)}
+        />
+      )}
+
+      {showPrintModal && data && (
+        <ExamOfficialReportPrintModal
+          data={data}
+          selectedSchool={selectedSchool}
+          selectedClass={selectedClass}
+          onClose={() => setShowPrintModal(false)}
         />
       )}
     </div>

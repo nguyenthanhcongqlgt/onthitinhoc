@@ -2,8 +2,8 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
-import { assessmentApi, examsApi } from '../services/api';
-import { ExamStartPayload, QuestionMasked } from '../types';
+import { assessmentApi, examsApi, authApi } from '../services/api';
+import { ExamStartPayload, ExamLobbyData, QuestionMasked } from '../types';
 import { useAntiCheat } from '../hooks/useAntiCheat';
 import { useExamTimer } from '../hooks/useExamTimer';
 import { QuestionCardPart1 } from '../components/exam/QuestionCardPart1';
@@ -42,9 +42,16 @@ export const ExamRoom: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const isPreviewParam = searchParams.get('preview') === 'true';
-  const { user } = useAuth();
+  const { user, refreshUserProfile } = useAuth();
 
   const [payload, setPayload] = useState<ExamStartPayload | null>(null);
+  const [lobbyData, setLobbyData] = useState<ExamLobbyData | null>(null);
+  const [lobbyCountdown, setLobbyCountdown] = useState<number>(0);
+  const [lobbySbdInput, setLobbySbdInput] = useState<string>('');
+  const [lobbyClassInput, setLobbyClassInput] = useState<string>('');
+  const [isSavingLobbyProfile, setIsSavingLobbyProfile] = useState<boolean>(false);
+  const [isStartingFromLobby, setIsStartingFromLobby] = useState<boolean>(false);
+  const [preSelectedBranch, setPreSelectedBranch] = useState<'CS' | 'ICT' | ''>('');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -111,7 +118,83 @@ export const ExamRoom: React.FC = () => {
   const [showBroadcastToast, setShowBroadcastToast] = useState<boolean>(false);
   const [latestBroadcastId, setLatestBroadcastId] = useState<number | null>(null);
 
-  // Load Exam Session & Restore LocalStorage Cache / Server Draft
+  // Helper: Start or resume an ExamSession and restore local/server draft
+  const startAndRestoreSession = useCallback(async (branchToApply?: 'CS' | 'ICT') => {
+    if (!examId) return;
+    setIsStartingFromLobby(true);
+    setLoadError(null);
+    try {
+      const data = await assessmentApi.startExam(Number(examId));
+      setPayload(data);
+      setExtraTimeMinutes(data.extra_time_minutes || 0);
+      const isBoth = data.data.exam.branch_mode === 'BOTH' || data.selected_branch === 'BOTH';
+      if (isBoth) {
+        setSelectedBranch('BOTH');
+      } else if (data.selected_branch && data.selected_branch !== 'NONE') {
+        setSelectedBranch(data.selected_branch);
+      } else if (branchToApply) {
+        try {
+          await assessmentApi.selectBranch(data.session_id, branchToApply);
+          setSelectedBranch(branchToApply);
+        } catch {
+          // Student can still choose branch inside exam room
+        }
+      }
+
+      // Restore answers from LocalStorage cache if available
+      const cacheKey = `exam_cache_${data.session_id}`;
+      const cached = localStorage.getItem(cacheKey);
+      if (cached) {
+        try {
+          const parsedCache = JSON.parse(cached);
+          if (parsedCache.part1) setPart1Answers(parsedCache.part1);
+          if (parsedCache.part2) setPart2Answers(parsedCache.part2);
+          if (parsedCache.flagged) setFlaggedQuestions(new Set(parsedCache.flagged));
+          if (parsedCache.eliminated) setEliminatedOptions(parsedCache.eliminated);
+        } catch (e) {
+          console.warn('Could not parse cached answers:', e);
+        }
+      }
+
+      // Also fetch draft from server (for switching devices / browser crashes)
+      try {
+        const draftRes = await assessmentApi.getDraft(data.session_id);
+        if (draftRes && draftRes.draft_answers) {
+          const d = draftRes.draft_answers;
+          if (d.part1 && Object.keys(d.part1).length > 0) {
+            setPart1Answers((prev) => ({ ...d.part1, ...prev }));
+          }
+          if (d.part2 && Object.keys(d.part2).length > 0) {
+            setPart2Answers((prev) => ({ ...d.part2, ...prev }));
+          }
+          if (d.flagged && d.flagged.length > 0) {
+            setFlaggedQuestions((prev) => new Set([...Array.from(prev), ...d.flagged]));
+          }
+          if (d.eliminated && Object.keys(d.eliminated).length > 0) {
+            setEliminatedOptions((prev) => ({ ...d.eliminated, ...prev }));
+          }
+        }
+      } catch (draftErr) {
+        console.warn('Server draft fetch skipped:', draftErr);
+      }
+      return data;
+    } catch (err: any) {
+      console.error(err);
+      const errorDetail =
+        err.response?.data?.detail ||
+        (err.response?.status === 404
+          ? 'Đề thi không tồn tại hoặc máy chủ Backend Render đang deploy phiên bản mới. Vui lòng thử lại sau 1-2 phút!'
+          : err.message === 'Network Error'
+          ? 'Máy chủ Backend (Render) đang khởi động hoặc mất kết nối mạng. Vui lòng đợi giây lát rồi thử lại!'
+          : 'Không thể tải đề thi.');
+      setLoadError(errorDetail);
+      return null;
+    } finally {
+      setIsStartingFromLobby(false);
+    }
+  }, [examId]);
+
+  // Load Exam Lobby first (does NOT create ExamSession prematurely), or resume in-progress session immediately
   useEffect(() => {
     const initExam = async () => {
       if (!examId) return;
@@ -119,7 +202,7 @@ export const ExamRoom: React.FC = () => {
         if (isPreviewParam) {
           const data = await examsApi.previewExam(Number(examId));
           setPayload(data);
-          setHasStarted(true); // Auto-start in preview mode for immediate inspection
+          setHasStarted(true);
           const isBoth = data.data.exam.branch_mode === 'BOTH' || data.selected_branch === 'BOTH';
           if (isBoth) {
             setSelectedBranch('BOTH');
@@ -132,51 +215,14 @@ export const ExamRoom: React.FC = () => {
           return;
         }
 
-        const data = await assessmentApi.startExam(Number(examId));
-        setPayload(data);
-        setExtraTimeMinutes(data.extra_time_minutes || 0);
-        const isBoth = data.data.exam.branch_mode === 'BOTH' || data.selected_branch === 'BOTH';
-        if (isBoth) {
-          setSelectedBranch('BOTH');
-        } else if (data.selected_branch && data.selected_branch !== 'NONE') {
-          setSelectedBranch(data.selected_branch);
-        }
+        const lobby = await assessmentApi.getExamLobby(Number(examId));
+        setLobbyData(lobby);
+        setLobbyCountdown(lobby.seconds_until_open || 0);
+        setLobbySbdInput(lobby.student.student_id || '');
+        setLobbyClassInput(lobby.student.class_name || '');
 
-        // Restore answers from LocalStorage cache if available
-        const cacheKey = `exam_cache_${data.session_id}`;
-        const cached = localStorage.getItem(cacheKey);
-        if (cached) {
-          try {
-            const parsedCache = JSON.parse(cached);
-            if (parsedCache.part1) setPart1Answers(parsedCache.part1);
-            if (parsedCache.part2) setPart2Answers(parsedCache.part2);
-            if (parsedCache.flagged) setFlaggedQuestions(new Set(parsedCache.flagged));
-            if (parsedCache.eliminated) setEliminatedOptions(parsedCache.eliminated);
-          } catch (e) {
-            console.warn('Could not parse cached answers:', e);
-          }
-        }
-
-        // Also fetch draft from server (for switching devices / browser crashes)
-        try {
-          const draftRes = await assessmentApi.getDraft(data.session_id);
-          if (draftRes && draftRes.draft_answers) {
-            const d = draftRes.draft_answers;
-            if (d.part1 && Object.keys(d.part1).length > 0) {
-              setPart1Answers((prev) => ({ ...d.part1, ...prev }));
-            }
-            if (d.part2 && Object.keys(d.part2).length > 0) {
-              setPart2Answers((prev) => ({ ...d.part2, ...prev }));
-            }
-            if (d.flagged && d.flagged.length > 0) {
-              setFlaggedQuestions((prev) => new Set([...Array.from(prev), ...d.flagged]));
-            }
-            if (d.eliminated && Object.keys(d.eliminated).length > 0) {
-              setEliminatedOptions((prev) => ({ ...d.eliminated, ...prev }));
-            }
-          }
-        } catch (draftErr) {
-          console.warn('Server draft fetch skipped:', draftErr);
+        if (lobby.existing_in_progress_session_id) {
+          await startAndRestoreSession();
         }
       } catch (err: any) {
         console.error(err);
@@ -186,14 +232,23 @@ export const ExamRoom: React.FC = () => {
             ? 'Đề thi không tồn tại hoặc máy chủ Backend Render đang deploy phiên bản mới. Vui lòng thử lại sau 1-2 phút!'
             : err.message === 'Network Error'
             ? 'Máy chủ Backend (Render) đang khởi động hoặc mất kết nối mạng. Vui lòng đợi giây lát rồi thử lại!'
-            : 'Không thể tải đề thi.');
+            : 'Không thể tải phòng chờ thi.');
         setLoadError(errorDetail);
       } finally {
         setIsLoading(false);
       }
     };
     initExam();
-  }, [examId, isPreviewParam, navigate]);
+  }, [examId, isPreviewParam, navigate, startAndRestoreSession]);
+
+  // Live countdown in Pre-Exam Lobby
+  useEffect(() => {
+    if (payload || lobbyCountdown <= 0) return;
+    const t = setInterval(() => {
+      setLobbyCountdown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [payload, lobbyCountdown > 0]);
 
   // Auto-Save to LocalStorage Cache
   useEffect(() => {
@@ -800,7 +855,312 @@ export const ExamRoom: React.FC = () => {
     );
   }
 
-  if (isLoading || !payload) {
+  const handleSaveLobbyProfile = async () => {
+    setIsSavingLobbyProfile(true);
+    try {
+      await authApi.updateProfile({
+        student_id: lobbySbdInput.trim(),
+        class_name: lobbyClassInput.trim(),
+      });
+      await refreshUserProfile();
+      setLobbyData((prev) =>
+        prev
+          ? {
+              ...prev,
+              student: {
+                ...prev.student,
+                student_id: lobbySbdInput.trim(),
+                class_name: lobbyClassInput.trim(),
+              },
+            }
+          : prev
+      );
+      toast.success('Đã cập nhật thông tin thí sinh!');
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || 'Không thể cập nhật thông tin thí sinh.');
+    } finally {
+      setIsSavingLobbyProfile(false);
+    }
+  };
+
+  const handleEnterExamFromLobby = async () => {
+    const started = await startAndRestoreSession(preSelectedBranch || undefined);
+    if (started) {
+      setHasStarted(true);
+      await requestFullscreen();
+    }
+  };
+
+  const formatLobbyCountdown = (secs: number) => {
+    const h = Math.floor(secs / 3600);
+    const m = Math.floor((secs % 3600) / 60);
+    const s = secs % 60;
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${pad(h)}:${pad(m)}:${pad(s)}`;
+  };
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-slate-900 flex items-center justify-center text-slate-300">
+        <div className="text-center space-y-3">
+          <div className="inline-block h-10 w-10 animate-spin rounded-full border-4 border-solid border-blue-500 border-r-transparent"></div>
+          <p className="text-sm font-semibold">Đang chuẩn bị phòng thi an toàn...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Pre-Exam Lobby (before creating ExamSession)
+  if (!payload && lobbyData) {
+    const isOpen = lobbyData.is_open_now || lobbyCountdown <= 0;
+    const q = lobbyData.exam.questions_count;
+    const hasTwoBranches = lobbyData.exam.branch_mode === 'SINGLE' && q.part2_cs > 0 && q.part2_ict > 0;
+    const needsProfileUpdate = !lobbyData.student.student_id || !lobbyData.student.class_name;
+    const fullscreenSupported = typeof document !== 'undefined' && Boolean(document.documentElement.requestFullscreen);
+    const remainingAttempts = Math.max(0, (lobbyData.max_attempts || 1) - (lobbyData.completed_attempts || 0));
+
+    return (
+      <div className="min-h-screen bg-slate-900 text-slate-100 flex items-center justify-center p-4">
+        <div className="max-w-3xl w-full rounded-3xl border border-slate-800 bg-slate-950 p-6 sm:p-8 shadow-2xl space-y-6">
+          {/* Header */}
+          <div className="text-center space-y-2 border-b border-slate-800 pb-5">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/10 px-3 py-1 text-xs font-bold text-blue-400 border border-blue-500/20">
+              <Shield className="h-3.5 w-3.5" /> Phòng chờ thi trực tuyến an toàn
+            </span>
+            {lobbyData.sitting && (
+              <div>
+                <span className="inline-flex items-center gap-2 rounded-xl border border-purple-500/40 bg-purple-500/15 px-3 py-1 text-xs font-bold text-purple-200">
+                  Ca thi tập trung: {lobbyData.sitting.name} • Mã phòng:{' '}
+                  <span className="font-mono text-amber-300">{lobbyData.sitting.room_code}</span>
+                </span>
+              </div>
+            )}
+            <h2 className="text-xl sm:text-2xl font-extrabold text-white">{lobbyData.exam.title}</h2>
+            <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-slate-400">
+              <span className="inline-flex items-center gap-1">
+                <Clock className="h-3.5 w-3.5 text-blue-400" />
+                Thời lượng: <strong className="text-slate-200">{lobbyData.exam.duration_minutes} phút</strong>
+              </span>
+              <span>•</span>
+              <span>
+                Thang điểm: <strong className="text-slate-200">{lobbyData.exam.total_points}đ</strong>
+              </span>
+              <span>•</span>
+              <span>
+                Lượt đã thi: <strong className="text-slate-200">{lobbyData.completed_attempts}/{lobbyData.max_attempts}</strong>
+              </span>
+            </div>
+          </div>
+
+          {/* Countdown Banner */}
+          {!isOpen ? (
+            <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-5 text-center space-y-1.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                Đề thi sẽ tự động mở sau
+              </p>
+              <div className="font-mono text-3xl sm:text-4xl font-black text-amber-200 tracking-widest">
+                {formatLobbyCountdown(lobbyCountdown)}
+              </div>
+              <p className="text-[11px] text-amber-300/80">
+                Vui lòng giữ màn hình này để vào làm bài ngay khi đồng hồ về 00:00:00.
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 flex items-center justify-center gap-2 text-xs font-bold text-emerald-300">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>Phòng thi đã sẵn sàng mở! Đồng hồ làm bài chỉ bắt đầu tính khi bạn bấm "Bắt đầu làm bài".</span>
+            </div>
+          )}
+
+          {/* Candidate Card & Quick Inline Edit */}
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-slate-200">Thông tin thí sinh</span>
+              <span className="text-[11px] text-slate-400">
+                {lobbyData.student.school || 'Chưa rõ trường'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2">
+                <div className="text-[10px] text-slate-500">Họ và tên</div>
+                <div className="font-bold text-white truncate">{lobbyData.student.full_name}</div>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2">
+                <div className="text-[10px] text-slate-500">Lớp</div>
+                {needsProfileUpdate ? (
+                  <input
+                    type="text"
+                    value={lobbyClassInput}
+                    onChange={(e) => setLobbyClassInput(e.target.value)}
+                    placeholder="Nhập lớp (vd: 12A1)"
+                    className="mt-0.5 w-full bg-transparent text-xs font-semibold text-white placeholder-slate-500 focus:outline-none"
+                  />
+                ) : (
+                  <div className="font-bold text-white">{lobbyData.student.class_name}</div>
+                )}
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2">
+                <div className="text-[10px] text-slate-500">Số báo danh (SBD)</div>
+                {needsProfileUpdate ? (
+                  <input
+                    type="text"
+                    value={lobbySbdInput}
+                    onChange={(e) => setLobbySbdInput(e.target.value)}
+                    placeholder="Nhập SBD"
+                    className="mt-0.5 w-full bg-transparent font-mono text-xs font-semibold text-white placeholder-slate-500 focus:outline-none"
+                  />
+                ) : (
+                  <div className="font-mono font-bold text-indigo-300">{lobbyData.student.student_id}</div>
+                )}
+              </div>
+            </div>
+            {needsProfileUpdate && (
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] text-amber-300">
+                  Thiếu lớp hoặc SBD — vui lòng bổ sung trước khi bắt đầu thi.
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSaveLobbyProfile}
+                  disabled={isSavingLobbyProfile}
+                  className="rounded-lg bg-amber-600 hover:bg-amber-500 px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-50 cursor-pointer"
+                >
+                  {isSavingLobbyProfile ? 'Đang lưu...' : 'Lưu thông tin'}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Exam Structure & System Readiness */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-2">
+              <div className="font-bold text-slate-200 flex items-center gap-1.5">
+                <Layers className="h-4 w-4 text-blue-400" />
+                Cấu trúc đề thi
+              </div>
+              <ul className="space-y-1.5 text-slate-300">
+                <li className="flex justify-between">
+                  <span>Phần I (Trắc nghiệm 4 lựa chọn):</span>
+                  <strong className="text-white">{q.part1} câu</strong>
+                </li>
+                {q.part2_common > 0 && (
+                  <li className="flex justify-between">
+                    <span>Phần II - Chung (Đúng/Sai):</span>
+                    <strong className="text-white">{q.part2_common} câu</strong>
+                  </li>
+                )}
+                {q.part2_cs > 0 && (
+                  <li className="flex justify-between">
+                    <span>Phần II - CS (KHMT):</span>
+                    <strong className="text-cyan-300">{q.part2_cs} câu</strong>
+                  </li>
+                )}
+                {q.part2_ict > 0 && (
+                  <li className="flex justify-between">
+                    <span>Phần II - ICT (Tin học ƯD):</span>
+                    <strong className="text-amber-300">{q.part2_ict} câu</strong>
+                  </li>
+                )}
+              </ul>
+            </div>
+
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-2">
+              <div className="font-bold text-slate-200 flex items-center gap-1.5">
+                <Shield className="h-4 w-4 text-emerald-400" />
+                Kiểm tra sẵn sàng thiết bị
+              </div>
+              <ul className="space-y-1.5 text-slate-300">
+                <li className="flex items-center justify-between">
+                  <span>Kết nối mạng Internet:</span>
+                  <span className={`font-bold ${isOnline ? 'text-emerald-400' : 'text-red-400'}`}>
+                    {isOnline ? 'Ổn định' : 'Mất mạng'}
+                  </span>
+                </li>
+                <li className="flex items-center justify-between">
+                  <span>Chế độ Toàn màn hình:</span>
+                  <span className={`font-bold ${fullscreenSupported ? 'text-emerald-400' : 'text-amber-400'}`}>
+                    {fullscreenSupported ? 'Hỗ trợ' : 'Hạn chế'}
+                  </span>
+                </li>
+                <li className="flex items-center justify-between">
+                  <span>Giới hạn rời màn hình:</span>
+                  <strong className="text-red-300">Tối đa {lobbyData.exam.max_tab_violations} lần</strong>
+                </li>
+                <li className="flex items-center justify-between">
+                  <span>Chạy thử Code (IDE):</span>
+                  <strong className={lobbyData.exam.allow_run_code ? 'text-emerald-400' : 'text-slate-400'}>
+                    {lobbyData.exam.allow_run_code ? 'Được phép' : 'Đã khóa'}
+                  </strong>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          {/* Optional Branch Pre-selection */}
+          {hasTwoBranches && (
+            <div className="rounded-2xl border border-indigo-500/30 bg-indigo-950/20 p-4 space-y-2 text-xs">
+              <div className="font-bold text-indigo-200">Chọn trước chuyên đề Phần II (tùy chọn):</div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPreSelectedBranch('CS')}
+                  className={`flex items-center justify-center gap-2 rounded-xl border py-2.5 px-3 font-bold transition-all cursor-pointer ${
+                    preSelectedBranch === 'CS'
+                      ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-400'
+                      : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  <Cpu className="h-4 w-4" />
+                  Khoa học máy tính (CS)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreSelectedBranch('ICT')}
+                  className={`flex items-center justify-center gap-2 rounded-xl border py-2.5 px-3 font-bold transition-all cursor-pointer ${
+                    preSelectedBranch === 'ICT'
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-200 ring-1 ring-amber-400'
+                      : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  <Globe className="h-4 w-4" />
+                  Tin học ứng dụng (ICT)
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Action Buttons */}
+          <div className="flex flex-col sm:flex-row items-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => navigate(user?.role === 'STUDENT' ? '/dashboard' : '/teacher')}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-2xl border border-slate-800 bg-slate-900 py-3.5 px-5 font-semibold text-xs text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer"
+            >
+              <Home className="h-4 w-4" />
+              Quay lại
+            </button>
+            <button
+              type="button"
+              onClick={handleEnterExamFromLobby}
+              disabled={!isOpen || isStartingFromLobby || remainingAttempts <= 0}
+              className="w-full sm:flex-1 flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 py-4 px-6 font-bold text-sm text-white shadow-xl shadow-blue-600/30 hover:from-blue-500 hover:to-indigo-500 transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <Maximize className="h-4 w-4" />
+              {isStartingFromLobby
+                ? 'Đang mở đề thi...'
+                : remainingAttempts <= 0
+                ? 'Bạn đã hết lượt làm bài'
+                : !isOpen
+                ? `Chờ mở đề (${formatLobbyCountdown(lobbyCountdown)})`
+                : 'Bắt đầu làm bài'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!payload) {
     return (
       <div className="min-h-screen bg-slate-900 flex items-center justify-center text-slate-300">
         <div className="text-center space-y-3">
@@ -1344,7 +1704,12 @@ export const ExamRoom: React.FC = () => {
                 ) : (
                   <>
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                    <span>Đã lưu lên máy chủ</span>
+                    <span>
+                      Đã lưu máy chủ{' '}
+                      {lastSyncTime
+                        ? `${String(lastSyncTime.getHours()).padStart(2, '0')}:${String(lastSyncTime.getMinutes()).padStart(2, '0')}:${String(lastSyncTime.getSeconds()).padStart(2, '0')}`
+                        : ''}
+                    </span>
                   </>
                 )}
               </div>

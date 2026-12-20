@@ -221,9 +221,9 @@ Bạn CHỈ ĐƯỢC PHÉP trả về một object JSON (không chứa markdown)
         selected_set = set(selected_indices) if selected_indices is not None else None
 
         for idx, q in enumerate(questions):
-            # If in selected_only mode, only solve matching indices
+            # If in selected_only mode, strictly match list index to prevent cross-question collision
             if solve_mode == 'selected_only':
-                if selected_set is not None and idx not in selected_set and q.get('order_index') not in selected_set:
+                if selected_set is not None and idx not in selected_set:
                     continue
 
             has_answer = False
@@ -252,8 +252,10 @@ Bạn CHỈ ĐƯỢC PHÉP trả về một object JSON (không chứa markdown)
                 'results': []
             }
 
-        # Smart Batching: keep batch size safe to avoid HTTP timeout or truncated JSON
-        BATCH_SIZE = 15 if include_explanations else 25
+        # Smart Batching: use smaller batches and larger token budget for Pro/thinking models
+        is_pro_model = 'pro' in (model or '').lower()
+        BATCH_SIZE = (8 if is_pro_model else 15) if include_explanations else (15 if is_pro_model else 25)
+        batch_max_tokens = 16384 if is_pro_model else 8192
         target_batches = [targets[i:i + BATCH_SIZE] for i in range(0, len(targets), BATCH_SIZE)]
 
         all_parsed_results = []
@@ -270,7 +272,7 @@ Bạn CHỈ ĐƯỢC PHÉP trả về một object JSON (không chứa markdown)
                 model=model,
                 base_url=base_url,
                 prompt=prompt,
-                max_tokens=8192
+                max_tokens=batch_max_tokens
             )
 
             if fallback_used:
@@ -471,6 +473,9 @@ HƯỚNG DẪN GIẢI QUYẾT:
             if model_clean.startswith('models/'):
                 model_clean = model_clean[7:]
 
+            timeout = 120 if 'pro' in model_clean.lower() else 75
+            effective_max_tokens = max(max_tokens, 2048) if ('2.5' in model_clean) else max_tokens
+
             headers['x-goog-api-key'] = api_key_clean
 
             if base_url:
@@ -486,7 +491,7 @@ HƯỚNG DẪN GIẢI QUYẾT:
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {
                     "temperature": 0.1,
-                    "maxOutputTokens": max_tokens,
+                    "maxOutputTokens": effective_max_tokens,
                     "responseMimeType": "application/json"
                 }
             }
@@ -523,7 +528,17 @@ HƯỚNG DẪN GIẢI QUYẾT:
             candidates = data.get('candidates', [])
             if not candidates:
                 raise RuntimeError("Google Gemini không trả về kết quả.")
-            return candidates[0].get('content', {}).get('parts', [{}])[0].get('text', '')
+            cand0 = candidates[0]
+            parts = cand0.get('content', {}).get('parts', []) or []
+            non_thought_texts = [p.get('text', '') for p in parts if not p.get('thought') and p.get('text')]
+            reply_text = "\n".join(non_thought_texts).strip()
+            if not reply_text and parts:
+                reply_text = (parts[-1].get('text') or '').strip()
+            if not reply_text:
+                if cand0.get('finishReason') == 'MAX_TOKENS':
+                    raise RuntimeError("503: Phản hồi Gemini vượt giới hạn token suy luận, đang thử lại...")
+                raise RuntimeError("Google Gemini trả về nội dung rỗng.")
+            return reply_text
 
         elif provider in ['openai', 'deepseek', 'grok']:
             endpoint = base_url or cls.PROVIDER_DEFAULT_ENDPOINTS.get(provider, 'https://api.openai.com/v1/chat/completions')

@@ -115,10 +115,219 @@ def _compute_descriptive_stats(values: List[float]) -> Dict[str, float]:
     }
 
 
-def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
+DEFAULT_AWARD_CONFIG = {
+    'pct_first': 5.0,
+    'pct_second': 15.0,
+    'pct_third': 20.0,
+    'pct_honorable': 20.0,
+    'min_score': 0.0,
+}
+
+AWARD_LABELS = {
+    'FIRST': 'Giải Nhất',
+    'SECOND': 'Giải Nhì',
+    'THIRD': 'Giải Ba',
+    'HONORABLE': 'Khuyến khích',
+    'NONE': '—',
+}
+
+
+def _safe_float(val, default: float, min_v: float = 0.0, max_v: float = 100.0) -> float:
+    try:
+        num = float(val)
+        if math.isnan(num) or math.isinf(num):
+            return default
+        return round(max(min_v, min(max_v, num)), 2)
+    except (TypeError, ValueError):
+        return default
+
+
+def normalize_award_config(raw: Optional[Dict[str, Any]]) -> Dict[str, float]:
+    src = raw or {}
+    return {
+        'pct_first': _safe_float(src.get('pct_first'), DEFAULT_AWARD_CONFIG['pct_first'], 0.0, 100.0),
+        'pct_second': _safe_float(src.get('pct_second'), DEFAULT_AWARD_CONFIG['pct_second'], 0.0, 100.0),
+        'pct_third': _safe_float(src.get('pct_third'), DEFAULT_AWARD_CONFIG['pct_third'], 0.0, 100.0),
+        'pct_honorable': _safe_float(src.get('pct_honorable'), DEFAULT_AWARD_CONFIG['pct_honorable'], 0.0, 100.0),
+        'min_score': _safe_float(src.get('min_score'), DEFAULT_AWARD_CONFIG['min_score'], 0.0, 100.0),
+    }
+
+
+def resolve_award_config(exam, query_params=None) -> Dict[str, float]:
+    base = normalize_award_config(getattr(exam, 'award_config', None))
+    if not query_params:
+        return base
+    override = dict(base)
+    for k in ('pct_first', 'pct_second', 'pct_third', 'pct_honorable', 'min_score'):
+        if k in query_params and str(query_params.get(k)).strip() != '':
+            override[k] = _safe_float(query_params.get(k), base[k], 0.0, 100.0)
+    return override
+
+
+def compute_hsg_awards(rows: List[Dict[str, Any]], award_config: Dict[str, float]) -> Dict[str, Any]:
+    """
+    Tính giải thưởng HSG theo tỷ lệ % tích lũy (công bằng với các thí sinh đồng điểm cùng hạng):
+    - Nhất: rank <= round(N * pct_first / 100)
+    - Nhì:  rank <= round(N * (pct_first + pct_second) / 100)
+    - Ba:   rank <= round(N * (pct_first + pct_second + pct_third) / 100)
+    - KK:   rank <= round(N * (pct_first + pct_second + pct_third + pct_honorable) / 100)
+    Yêu cầu: total_score > 0 và total_score >= min_score.
+    """
+    cfg = normalize_award_config(award_config)
+    n = len(rows)
+    p1 = cfg['pct_first']
+    p2 = cfg['pct_second']
+    p3 = cfg['pct_third']
+    p4 = cfg['pct_honorable']
+    min_score = cfg['min_score']
+
+    def _q(cum_pct: float) -> int:
+        return int(math.floor(n * cum_pct / 100.0 + 0.5))
+
+    q1 = _q(p1) if p1 > 0 else 0
+    q2 = _q(p1 + p2) if p2 > 0 else q1
+    q3 = _q(p1 + p2 + p3) if p3 > 0 else q2
+    q4 = _q(p1 + p2 + p3 + p4) if p4 > 0 else q3
+
+    # Ensure rows are ranked properly by score descending (handle ties)
+    ranked_rows = sorted(
+        rows,
+        key=lambda r: (-float(r.get('total_score') or 0.0), str(r.get('student_name') or '').lower())
+    )
+    last_score = None
+    last_rank = 0
+    counts = {'first': 0, 'second': 0, 'third': 0, 'honorable': 0}
+
+    for idx, r in enumerate(ranked_rows, start=1):
+        sc = float(r.get('total_score') or 0.0)
+        if last_score is None or abs(sc - last_score) > 1e-6:
+            rank = idx
+            last_score = sc
+            last_rank = rank
+        else:
+            rank = last_rank
+
+        if sc <= 0 or sc + 1e-6 < min_score:
+            code = 'NONE'
+        elif p1 > 0 and rank <= q1:
+            code = 'FIRST'
+            counts['first'] += 1
+        elif p2 > 0 and rank <= q2:
+            code = 'SECOND'
+            counts['second'] += 1
+        elif p3 > 0 and rank <= q3:
+            code = 'THIRD'
+            counts['third'] += 1
+        elif p4 > 0 and rank <= q4:
+            code = 'HONORABLE'
+            counts['honorable'] += 1
+        else:
+            code = 'NONE'
+
+        r['award_code'] = code
+        r['award_label'] = AWARD_LABELS[code]
+
+    from .access_policy import normalize_school_key
+    import re
+
+    total_awards = sum(counts.values())
+    school_map: Dict[str, Dict[str, Any]] = {}
+
+    def _pick_better_school_name(curr: str, cand: str) -> str:
+        c_clean = re.sub(r'^trường\s+', '', cand.strip(), flags=re.IGNORECASE).strip() or cand.strip()
+        if not curr:
+            return c_clean
+        curr_has_uni = any(ord(ch) > 127 for ch in curr)
+        cand_has_uni = any(ord(ch) > 127 for ch in c_clean)
+        if cand_has_uni and not curr_has_uni:
+            return c_clean
+        if len(c_clean) < len(curr) and (cand_has_uni == curr_has_uni):
+            return c_clean
+        return curr
+
+    for r in ranked_rows:
+        sn = (r.get('school_name') or r.get('student_school') or 'Chưa rõ trường').strip()
+        skey = normalize_school_key(sn) or 'chua ro truong'
+        if skey not in school_map:
+            school_map[skey] = {
+                'school_name': _pick_better_school_name('', sn),
+                'student_count': 0,
+                'scores': [],
+                'first_count': 0,
+                'second_count': 0,
+                'third_count': 0,
+                'honorable_count': 0,
+            }
+        else:
+            school_map[skey]['school_name'] = _pick_better_school_name(school_map[skey]['school_name'], sn)
+        entry = school_map[skey]
+        entry['student_count'] += 1
+        entry['scores'].append(float(r.get('total_score') or 0.0))
+        ac = r.get('award_code')
+        if ac == 'FIRST':
+            entry['first_count'] += 1
+        elif ac == 'SECOND':
+            entry['second_count'] += 1
+        elif ac == 'THIRD':
+            entry['third_count'] += 1
+        elif ac == 'HONORABLE':
+            entry['honorable_count'] += 1
+
+    school_medal_tally = []
+    for _skey, e in school_map.items():
+        sn = e['school_name']
+        cnt = e['student_count']
+        tot_aw = e['first_count'] + e['second_count'] + e['third_count'] + e['honorable_count']
+        school_medal_tally.append({
+            'school_name': sn,
+            'student_count': cnt,
+            'avg_score': round(sum(e['scores']) / cnt, 2) if cnt else 0.0,
+            'highest_score': round(max(e['scores']), 2) if e['scores'] else 0.0,
+            'first_count': e['first_count'],
+            'second_count': e['second_count'],
+            'third_count': e['third_count'],
+            'honorable_count': e['honorable_count'],
+            'total_awards': tot_aw,
+            'award_rate': round((tot_aw / cnt) * 100, 1) if cnt else 0.0,
+        })
+    school_medal_tally.sort(
+        key=lambda x: (-x['first_count'], -x['second_count'], -x['third_count'], -x['honorable_count'], -x['avg_score'])
+    )
+
+    return {
+        'award_config': cfg,
+        'award_summary': {
+            'total_candidates': n,
+            'total_awards': total_awards,
+            'total_award_pct_config': round(p1 + p2 + p3 + p4, 2),
+            'total_award_pct_actual': round((total_awards / n) * 100, 1) if n else 0.0,
+            'quotas': {
+                'first': q1,
+                'second': max(0, q2 - q1) if p2 > 0 else 0,
+                'third': max(0, q3 - q2) if p3 > 0 else 0,
+                'honorable': max(0, q4 - q3) if p4 > 0 else 0,
+            },
+            'counts': counts,
+        },
+        'school_medal_tally': school_medal_tally,
+    }
+
+
+def _get_student_school_display(student) -> str:
+    val = (getattr(student, 'school', '') or '').strip()
+    return val if val else 'THPT Quất Lâm'
+
+
+def build_hsg_report_data(
+    exam,
+    requested_class: str = 'ALL',
+    requested_school: str = 'ALL',
+    award_config_override: Optional[Dict[str, float]] = None,
+    award_scope: str = 'ALL',
+) -> Dict[str, Any]:
     """
     Xây dựng bộ dữ liệu báo cáo thống kê chuyên sâu cho đối tượng Đội tuyển HSG:
-    - Bảng I: Tổng hợp điểm, xếp hạng & nhận xét cá nhân
+    - Bảng I: Tổng hợp điểm, xếp hạng cụm/trường, xét giải & nhận xét cá nhân
     - Bảng II: Tham số thống kê mô tả của nhóm (Mean, Median, Min, Max, SD)
     - Bảng III: Điểm chi tiết từng câu Phần II theo học sinh (có phân ban B1/B2)
     - Bảng IV: Chi tiết bài làm & thống kê sai sót Phần I
@@ -129,8 +338,9 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
     from assessment.matrix_engine import ScoringMatrixEngine
     from exams.models import Question
     from exams.competency_classifier import infer_competency_category
+    from exams.access_policy import normalize_school_key
 
-    all_sessions = ExamSession.objects.filter(
+    full_sessions_qs = ExamSession.objects.filter(
         exam=exam,
         status__in=[ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]
     ).select_related('student', 'exam').prefetch_related(
@@ -139,24 +349,78 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
         'answers__selected_option',
     ).order_by('-submit_time', '-start_time')
 
-    if requested_class and requested_class != 'ALL':
-        all_sessions = all_sessions.filter(
-            Q(student__class_name__iexact=requested_class) |
-            Q(student__enrolled_classrooms__name__iexact=requested_class)
-        ).distinct()
-
-    # Giữ phiên điểm cao nhất (nếu HS làm nhiều lượt, ưu tiên kết quả tốt nhất để đánh giá năng lực)
-    best_session_by_student: Dict[int, ExamSession] = {}
-    for s in all_sessions:
-        prev = best_session_by_student.get(s.student_id)
+    # Keep best attempt per student across FULL cohort first for accurate overall/school ranks & awards
+    best_all_by_student: Dict[int, ExamSession] = {}
+    available_schools_set = set()
+    available_classes_set = set()
+    for s in full_sessions_qs:
+        available_schools_set.add(_get_student_school_display(s.student))
+        available_classes_set.add(_get_student_class_display(s.student))
+        prev = best_all_by_student.get(s.student_id)
         if prev is None or float(s.total_score) > float(prev.total_score):
-            best_session_by_student[s.student_id] = s
+            best_all_by_student[s.student_id] = s
 
-    # Sắp xếp danh sách học sinh theo thứ tự xếp hạng (điểm giảm dần, rồi tên tăng dần)
-    sessions_list = sorted(
-        best_session_by_student.values(),
+    all_ranked_sessions = sorted(
+        best_all_by_student.values(),
         key=lambda s: (-float(s.total_score), (s.student.full_name or s.student.username).lower())
     )
+
+    # Overall ranks & in-school ranks
+    rank_overall_by_stu: Dict[int, int] = {}
+    last_sc_ov = None
+    last_rk_ov = 0
+    for idx, s in enumerate(all_ranked_sessions, start=1):
+        sc = float(s.total_score)
+        if last_sc_ov is None or abs(sc - last_sc_ov) > 1e-6:
+            last_rk_ov = idx
+            last_sc_ov = sc
+        rank_overall_by_stu[s.student_id] = last_rk_ov
+
+    rank_in_school_by_stu: Dict[int, int] = {}
+    school_groups: Dict[str, List[Any]] = {}
+    for s in all_ranked_sessions:
+        sk = normalize_school_key(_get_student_school_display(s.student))
+        school_groups.setdefault(sk, []).append(s)
+    for sk, grp in school_groups.items():
+        lsc = None
+        lrk = 0
+        for idx, s in enumerate(grp, start=1):
+            sc = float(s.total_score)
+            if lsc is None or abs(sc - lsc) > 1e-6:
+                lrk = idx
+                lsc = sc
+            rank_in_school_by_stu[s.student_id] = lrk
+
+    active_award_cfg = normalize_award_config(award_config_override if award_config_override is not None else getattr(exam, 'award_config', None))
+
+    # Full-cohort award computation
+    all_cohort_rows = [
+        {
+            'student_id': s.student_id,
+            'student_name': s.student.full_name or s.student.username,
+            'school_name': _get_student_school_display(s.student),
+            'total_score': round(float(s.total_score), 2),
+        }
+        for s in all_ranked_sessions
+    ]
+    full_award_result = compute_hsg_awards(all_cohort_rows, active_award_cfg)
+    award_by_stu = {r['student_id']: (r['award_code'], r['award_label']) for r in all_cohort_rows}
+
+    # Apply school & class filters for displayed tables
+    req_school_clean = (requested_school or 'ALL').strip()
+    req_class_clean = (requested_class or 'ALL').strip()
+    req_school_key = normalize_school_key(req_school_clean) if req_school_clean and req_school_clean != 'ALL' else ''
+
+    sessions_list = []
+    for s in all_ranked_sessions:
+        if req_school_key and normalize_school_key(_get_student_school_display(s.student)) != req_school_key:
+            continue
+        if req_class_clean and req_class_clean != 'ALL':
+            stu_cls = (s.student.class_name or '').strip().lower()
+            enr_cls = {c.name.strip().lower() for c in s.student.enrolled_classrooms.all() if c.name}
+            if stu_cls != req_class_clean.lower() and req_class_clean.lower() not in enr_cls:
+                continue
+        sessions_list.append(s)
 
     all_questions = list(exam.questions.prefetch_related('options').all())
     cat_display_map = dict(Question.CompetencyCategory.choices)
@@ -304,12 +568,16 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
         if weak_p2_q_nums:
             notes.append(f"Cần cải thiện {', '.join(weak_p2_q_nums)} P.II")
 
+        aw_code, aw_label = award_by_stu.get(s.student_id, ('NONE', '—'))
         student_summaries.append({
             'stt': idx,
             'session_id': s.id,
             'student_id': s.student_id,
+            'student_code': s.student.student_id or s.student.username,
             'student_name': s.student.full_name or s.student.username,
             'username': s.student.username,
+            'school_name': _get_student_school_display(s.student),
+            'province': getattr(s.student, 'province', '') or '',
             'class_name': _get_student_class_display(s.student),
             'selected_branch': s.selected_branch,
             'effective_branch': eff_br,
@@ -328,8 +596,17 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
             'conclusion_formula': bd['conclusion']['formula_text'],
             'total_score': round(sc_tot, 2),
             'rank': rank,
+            'rank_overall': rank_overall_by_stu.get(s.student_id, rank),
+            'rank_in_school': rank_in_school_by_stu.get(s.student_id, rank),
+            'award_code': aw_code,
+            'award_label': aw_label,
             'note': '; '.join(notes),
         })
+
+    if (award_scope or 'ALL').upper() == 'FILTERED':
+        award_meta = compute_hsg_awards(student_summaries, active_award_cfg)
+    else:
+        award_meta = full_award_result
 
     # =========================================================================
     # BẢNG II: CÁC THAM SỐ THỐNG KÊ MÔ TẢ CỦA NHÓM
@@ -732,8 +1009,15 @@ def build_hsg_report_data(exam, requested_class: str = 'ALL') -> Dict[str, Any]:
     return {
         'exam_id': exam.id,
         'exam_title': exam.title,
-        'selected_class': requested_class or 'ALL',
+        'selected_class': req_class_clean or 'ALL',
+        'selected_school': req_school_clean or 'ALL',
+        'available_schools': sorted(list(available_schools_set)),
+        'available_classes': sorted(list(available_classes_set)),
         'student_count': num_students,
+        'award_scope': (award_scope or 'ALL').upper(),
+        'award_config': award_meta['award_config'],
+        'award_summary': award_meta['award_summary'],
+        'school_medal_tally': award_meta['school_medal_tally'],
         'scoring_rule_text': (
             f"Quy chế chấm: Phần I ({p1_total_q} câu = {p1_max_points:.1f}đ) | "
             f"Phần II ({expected_p2_questions_per_student} câu thi = {p2_max_points:.1f}đ; "
@@ -814,20 +1098,20 @@ def generate_hsg_excel(report_data: Dict[str, Any]) -> io.BytesIO:
     ws1 = wb.active
     ws1.title = '1. Tong hop & Mo ta'
 
-    ws1.merge_cells('A1:O1')
+    # Section I (19 columns: STT, SBD, Học sinh, Trường, Lớp, P1 đúng, P1 sai, Tỷ lệ P1, Điểm P1, Tổng ý P2, Điểm P2, TỔNG, Hạng cụm, Hạng trường, Giải thưởng, P2 Chung, P2 CS, P2 ICT, Kết luận, Ghi chú => 20 cols)
+    ws1.merge_cells('A1:T1')
     ws1['A1'] = f"BÁO CÁO THỐNG KÊ KẾT QUẢ KIỂM TRA HSG - {report_data['exam_title'].upper()}"
     ws1['A1'].font = font_title
     ws1['A1'].alignment = align_left
 
-    ws1.merge_cells('A2:O2')
+    ws1.merge_cells('A2:T2')
     ws1['A2'] = report_data['scoring_rule_text']
     ws1['A2'].font = font_subtitle
     ws1['A2'].alignment = align_left
 
-    # Section I
     r_cur = 4
-    ws1.merge_cells(f'A{r_cur}:O{r_cur}')
-    ws1[f'A{r_cur}'] = 'I. BẢNG TỔNG HỢP ĐIỂM CHI TIẾT VÀ XẾP HẠNG THEO HỌC SINH'
+    ws1.merge_cells(f'A{r_cur}:T{r_cur}')
+    ws1[f'A{r_cur}'] = 'I. BẢNG TỔNG HỢP ĐIỂM CHI TIẾT, XẾP HẠNG & XÉT GIẢI THEO HỌC SINH'
     ws1[f'A{r_cur}'].font = font_section
     ws1[f'A{r_cur}'].fill = fill_section
 
@@ -845,14 +1129,16 @@ def generate_hsg_excel(report_data: Dict[str, Any]) -> io.BytesIO:
 
     r_cur += 1
     headers_i = [
-        'STT', 'Học sinh',
+        'STT', 'SBD', 'Học sinh', 'Trường', 'Lớp',
         f"Số câu đúng P.I\n(trên {max_scales['p1_questions']})",
         'Số câu sai P.I', 'Tỷ lệ đúng P.I (%)',
         f"Điểm Phần I\n(Tối đa {max_scales['part1']}đ)",
         f"Tổng ý đúng P.II\n(trên {max_scales['p2_subitems']} ý)",
         f"Điểm Phần II\n(Tối đa {max_scales['part2']}đ)",
         f"TỔNG ĐIỂM\n(Thang {max_scales['total']}đ)",
-        'Xếp hạng',
+        'Hạng cụm',
+        'Hạng trường',
+        'Giải thưởng',
         'P.II Chung',
         'P.II CS',
         'P.II ICT',
@@ -876,15 +1162,20 @@ def generate_hsg_excel(report_data: Dict[str, Any]) -> io.BytesIO:
         eff_lbl = 'P.I + Chung + CS' if eff_br == 'CS' else ('P.I + Chung + ICT' if eff_br == 'ICT' else 'P.I + Chung (Bỏ CS/ICT)')
         row_vals = [
             st['stt'],
+            st.get('student_code') or st.get('username') or '',
             st['student_name'],
+            st.get('school_name') or '',
+            st.get('class_name') or '',
             st['p1_correct'],
             st['p1_wrong'],
             st['p1_rate'],
             st['p1_score'],
             st['p2_correct_subitems'],
             st['p2_score'],
-            f"=F{r_cur}+H{r_cur}" if n_stu > 0 else st['total_score'],
-            st['rank'],
+            f"=I{r_cur}+K{r_cur}" if n_stu > 0 else st['total_score'],
+            st.get('rank_overall', st['rank']),
+            st.get('rank_in_school', st['rank']),
+            st.get('award_label', '—'),
             cm_txt,
             _fmt_hsg_branch(st.get('p2_cs')),
             _fmt_hsg_branch(st.get('p2_ict')),
@@ -893,36 +1184,35 @@ def generate_hsg_excel(report_data: Dict[str, Any]) -> io.BytesIO:
         ]
         for col_idx, val in enumerate(row_vals, start=1):
             c = ws1.cell(row=r_cur, column=col_idx, value=val)
-            c.font = font_bold if col_idx in (2, 9, 10) else font_body
+            c.font = font_bold if col_idx in (3, 12, 13, 15) else font_body
             c.border = border_cell
-            c.alignment = align_left if col_idx in (2, 15) else align_center
+            c.alignment = align_left if col_idx in (3, 4, 20) else align_center
             if st['stt'] % 2 == 0:
                 c.fill = fill_zebra
-            if col_idx in (6, 8, 9):
+            if col_idx in (9, 11, 12):
                 c.number_format = '0.00'
+            if col_idx == 15 and st.get('award_code') == 'FIRST':
+                c.fill = PatternFill('solid', fgColor='FEF3C7')
 
     stu_end_row = r_cur
     if n_stu > 0:
         r_cur += 1
         ws1.cell(row=r_cur, column=1, value='TB').alignment = align_center
-        ws1.cell(row=r_cur, column=2, value='Trung bình nhóm').alignment = align_left
-        ws1.cell(row=r_cur, column=3, value=f"=AVERAGE(C{stu_start_row}:C{stu_end_row})")
-        ws1.cell(row=r_cur, column=4, value=f"=AVERAGE(D{stu_start_row}:D{stu_end_row})")
-        ws1.cell(row=r_cur, column=5, value=f"=AVERAGE(E{stu_start_row}:E{stu_end_row})")
+        ws1.cell(row=r_cur, column=3, value='Trung bình nhóm').alignment = align_left
         ws1.cell(row=r_cur, column=6, value=f"=AVERAGE(F{stu_start_row}:F{stu_end_row})")
         ws1.cell(row=r_cur, column=7, value=f"=AVERAGE(G{stu_start_row}:G{stu_end_row})")
         ws1.cell(row=r_cur, column=8, value=f"=AVERAGE(H{stu_start_row}:H{stu_end_row})")
         ws1.cell(row=r_cur, column=9, value=f"=AVERAGE(I{stu_start_row}:I{stu_end_row})")
-        ws1.cell(row=r_cur, column=10, value='—')
-        ws1.cell(row=r_cur, column=11, value='—')
-        ws1.cell(row=r_cur, column=12, value='—')
-        ws1.cell(row=r_cur, column=13, value='—')
-        ws1.cell(row=r_cur, column=14, value='—')
-        ws1.cell(row=r_cur, column=15, value=report_data['descriptive_stats'][4]['comment'])
-        _style_range(ws1, r_cur, r_cur, 1, 15, font=font_bold, fill=fill_summary)
-        ws1.cell(row=r_cur, column=2).alignment = align_left
-        ws1.cell(row=r_cur, column=15).alignment = align_left
-        for col_f in (3, 4, 5, 6, 7, 8, 9):
+        ws1.cell(row=r_cur, column=10, value=f"=AVERAGE(J{stu_start_row}:J{stu_end_row})")
+        ws1.cell(row=r_cur, column=11, value=f"=AVERAGE(K{stu_start_row}:K{stu_end_row})")
+        ws1.cell(row=r_cur, column=12, value=f"=AVERAGE(L{stu_start_row}:L{stu_end_row})")
+        for ci_dash in (2, 4, 5, 13, 14, 15, 16, 17, 18, 19):
+            ws1.cell(row=r_cur, column=ci_dash, value='—')
+        ws1.cell(row=r_cur, column=20, value=report_data['descriptive_stats'][4]['comment'])
+        _style_range(ws1, r_cur, r_cur, 1, 20, font=font_bold, fill=fill_summary)
+        ws1.cell(row=r_cur, column=3).alignment = align_left
+        ws1.cell(row=r_cur, column=20).alignment = align_left
+        for col_f in (6, 7, 8, 9, 10, 11, 12):
             ws1.cell(row=r_cur, column=col_f).number_format = '0.00'
 
     # Section II: Descriptive Stats
@@ -956,9 +1246,9 @@ def generate_hsg_excel(report_data: Dict[str, Any]) -> io.BytesIO:
         use_formula = n_stu > 1 or (n_stu == 1 and fn != 'STDEV.S')
         vals_ii = [
             stat['metric'],
-            f"={fn}(F{stu_start_row}:F{stu_end_row})" if use_formula else stat['part1'],
-            f"={fn}(H{stu_start_row}:H{stu_end_row})" if use_formula else stat['part2'],
-            f"={fn}(I{stu_start_row}:I{stu_end_row})" if use_formula else stat['total'],
+            f"={fn}(I{stu_start_row}:I{stu_end_row})" if use_formula else stat['part1'],
+            f"={fn}(K{stu_start_row}:K{stu_end_row})" if use_formula else stat['part2'],
+            f"={fn}(L{stu_start_row}:L{stu_end_row})" if use_formula else stat['total'],
             f"=ROUND((D{r_cur}/{max_scales['total']})*100,1)" if (max_scales['total'] > 0 and fn != 'STDEV.S') else stat['rate_pct'],
             stat['comment'],
         ]
@@ -1012,7 +1302,12 @@ def generate_hsg_excel(report_data: Dict[str, Any]) -> io.BytesIO:
             ct.font = font_bold; ct.border = border_cell; ct.alignment = align_center; ct.number_format = '0.00'
 
     # Auto-fit Sheet 1 widths
-    col_widths_1 = {1: 8, 2: 24, 3: 15, 4: 13, 5: 15, 6: 15, 7: 16, 8: 15, 9: 15, 10: 11, 11: 22, 12: 22, 13: 22, 14: 22, 15: 48}
+    col_widths_1 = {
+        1: 7, 2: 14, 3: 24, 4: 26, 5: 13,
+        6: 14, 7: 12, 8: 14, 9: 14, 10: 15,
+        11: 14, 12: 14, 13: 11, 14: 12, 15: 16,
+        16: 22, 17: 22, 18: 22, 19: 22, 20: 46,
+    }
     for col_i, w in col_widths_1.items():
         ws1.column_dimensions[get_column_letter(col_i)].width = w
 
@@ -1214,6 +1509,60 @@ def generate_hsg_excel(report_data: Dict[str, Any]) -> io.BytesIO:
 
     for col_i, w in {1: 32, 2: 18, 3: 14, 4: 15, 5: 15, 6: 54}.items():
         ws4.column_dimensions[get_column_letter(col_i)].width = w
+
+    # =========================================================================
+    # SHEET 5: XÉT GIẢI TÙY CHỈNH % & TỔNG SẮP LIÊN TRƯỜNG
+    # =========================================================================
+    ws5 = wb.create_sheet('5. Xet giai & Truong')
+    ws5.merge_cells('A1:J1')
+    ws5['A1'] = f"CƠ CẤU XÉT GIẢI HSG & BẢNG TỔNG SẮP GIẢI THƯỞNG THEO TRƯỜNG - {report_data['exam_title'].upper()}"
+    ws5['A1'].font = font_title
+    ws5['A1'].alignment = align_left
+
+    acfg = report_data.get('award_config') or DEFAULT_AWARD_CONFIG
+    asum = report_data.get('award_summary') or {}
+    ws5.merge_cells('A2:J2')
+    ws5['A2'] = (
+        f"Tỷ lệ cấu hình: Nhất {acfg.get('pct_first', 0)}% | Nhì {acfg.get('pct_second', 0)}% | "
+        f"Ba {acfg.get('pct_third', 0)}% | Khuyến khích {acfg.get('pct_honorable', 0)}% "
+        f"(Tổng cấu hình: {asum.get('total_award_pct_config', 0)}% | Thực tế đạt giải: {asum.get('total_awards', 0)}/{asum.get('total_candidates', 0)} = {asum.get('total_award_pct_actual', 0)}% | "
+        f"Điểm sàn: {acfg.get('min_score', 0)}đ)"
+    )
+    ws5['A2'].font = font_subtitle
+    ws5['A2'].alignment = align_left
+
+    headers_s5 = ['Hạng đoàn', 'Trường THPT', 'Số TS dự thi', 'Điểm TB', 'Điểm cao nhất', 'Giải Nhất', 'Giải Nhì', 'Giải Ba', 'Khuyến khích', 'Tổng giải (Tỷ lệ %)']
+    for col_idx, h in enumerate(headers_s5, start=1):
+        c = ws5.cell(row=4, column=col_idx, value=h)
+        c.font = font_header; c.fill = fill_header; c.alignment = align_center; c.border = border_cell
+    ws5.row_dimensions[4].height = 28
+
+    for idx_sc, sc_row in enumerate(report_data.get('school_medal_tally') or [], start=1):
+        r5 = 4 + idx_sc
+        vals_5 = [
+            idx_sc,
+            sc_row['school_name'],
+            sc_row['student_count'],
+            sc_row['avg_score'],
+            sc_row['highest_score'],
+            sc_row['first_count'],
+            sc_row['second_count'],
+            sc_row['third_count'],
+            sc_row['honorable_count'],
+            f"{sc_row['total_awards']} ({sc_row['award_rate']}%)",
+        ]
+        for col_idx, val in enumerate(vals_5, start=1):
+            c = ws5.cell(row=r5, column=col_idx, value=val)
+            c.border = border_cell
+            c.font = font_bold if col_idx in (1, 2, 10) else font_body
+            c.alignment = align_left if col_idx == 2 else align_center
+            if idx_sc % 2 == 0:
+                c.fill = fill_zebra
+            if col_idx in (4, 5):
+                c.number_format = '0.00'
+
+    for col_i, w in {1: 11, 2: 34, 3: 14, 4: 12, 5: 14, 6: 12, 7: 12, 8: 12, 9: 14, 10: 20}.items():
+        ws5.column_dimensions[get_column_letter(col_i)].width = w
 
     buffer = io.BytesIO()
     wb.save(buffer)

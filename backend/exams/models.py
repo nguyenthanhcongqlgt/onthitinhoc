@@ -115,6 +115,11 @@ class Exam(models.Model):
         SINGLE = 'SINGLE', 'Học sinh chỉ được phép làm CS hoặc ICT (Chọn 1 trong 2)'
         BOTH = 'BOTH', 'Học sinh được phép làm cả CS và ICT (Thời gian giữ nguyên)'
 
+    class ExamScope(models.TextChoices):
+        SCHOOL = 'SCHOOL', 'Nội bộ Trường'
+        CLASS = 'CLASS', 'Theo Lớp / Đội tuyển chọn lọc'
+        INTER_SCHOOL = 'INTER_SCHOOL', 'Liên trường / Cụm / Tỉnh'
+
     title = models.CharField(max_length=255, verbose_name='Tên đề thi')
     description = models.TextField(blank=True, verbose_name='Mô tả / Hướng dẫn')
     folder = models.ForeignKey(
@@ -176,6 +181,33 @@ class Exam(models.Model):
     max_attempts = models.IntegerField(default=1, verbose_name='Số lần làm bài tối đa')
     show_score_after_test = models.BooleanField(default=True, verbose_name='Cho phép học sinh xem điểm số sau khi thi')
     show_explanation_after_test = models.BooleanField(default=True, verbose_name='Cho phép học sinh xem lời giải & đáp án chi tiết sau khi thi')
+    exam_scope = models.CharField(
+        max_length=20,
+        choices=ExamScope.choices,
+        default=ExamScope.SCHOOL,
+        verbose_name='Phạm vi tổ chức thi'
+    )
+    participating_schools = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name='Danh sách trường tham gia'
+    )
+    assigned_classrooms = models.ManyToManyField(
+        'authentication.ClassRoom',
+        blank=True,
+        related_name='assigned_exams',
+        verbose_name='Lớp được giao theo ID'
+    )
+    result_release_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name='Thời điểm công bố kết quả'
+    )
+    award_config = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name='Cấu hình tỷ lệ % xét giải HSG'
+    )
     branch_mode = models.CharField(
         max_length=20,
         choices=BranchMode.choices,
@@ -233,6 +265,16 @@ class Exam(models.Model):
         if self.matrix_preset in MATRIX_PRESETS:
             return MATRIX_PRESETS[self.matrix_preset]
         return self.part2_matrix_rules or MATRIX_PRESETS['HSG_QUAT_LAM']
+
+    def are_results_released(self, now=None) -> tuple:
+        """Returns (score_released, explanation_released) honoring scheduled release time."""
+        from django.utils import timezone
+        if self.result_release_at is not None:
+            current = now or timezone.now()
+            if current >= self.result_release_at:
+                return True, True
+            return False, False
+        return bool(self.show_score_after_test), bool(self.show_explanation_after_test)
 
     class Meta:
         verbose_name = 'Đề thi'
@@ -615,6 +657,30 @@ class ExamSitting(models.Model):
     show_score_after_test = models.BooleanField(default=True, verbose_name='Cho xem điểm sau thi')
     show_explanation_after_test = models.BooleanField(default=True, verbose_name='Cho xem đáp án sau thi')
 
+    # Đa trường & Hẹn giờ công bố
+    sitting_scope = models.CharField(
+        max_length=20,
+        choices=Exam.ExamScope.choices,
+        default=Exam.ExamScope.INTER_SCHOOL,
+        verbose_name='Phạm vi ca thi'
+    )
+    participating_schools = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name='Danh sách trường tham gia ca thi'
+    )
+    participating_teachers = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        blank=True,
+        related_name='proctored_sittings',
+        verbose_name='Giáo viên đồng giám sát'
+    )
+    result_release_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name='Thời điểm công bố kết quả ca thi'
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -625,6 +691,16 @@ class ExamSitting(models.Model):
 
     def __str__(self):
         return f"[{self.room_code}] {self.name}"
+
+    def are_results_released(self, now=None) -> tuple:
+        """Returns (score_released, explanation_released) honoring sitting release schedule."""
+        from django.utils import timezone
+        if self.result_release_at is not None:
+            current = now or timezone.now()
+            if current >= self.result_release_at:
+                return True, True
+            return False, False
+        return bool(self.show_score_after_test), bool(self.show_explanation_after_test)
 
     def get_exam_for_student(self, student):
         """Phân phối đề cho học sinh theo chế độ distribution_mode"""

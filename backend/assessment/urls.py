@@ -1,5 +1,6 @@
 from django.urls import path
 from .views import (
+    ExamLobbyView,
     StartExamSessionView,
     SelectBranchView,
     LogViolationView,
@@ -19,6 +20,7 @@ from .views import (
 )
 
 urlpatterns = [
+    path('exams/<int:exam_id>/lobby/', ExamLobbyView.as_view(), name='exam_lobby'),
     path('exams/<int:exam_id>/start/', StartExamSessionView.as_view(), name='start_exam_session'),
     path('exams/<int:exam_id>/simulate-score/', SimulateScoringView.as_view(), name='simulate_scoring'),
     path('exams/<int:exam_id>/regrade/', RegradeExamSessionsView.as_view(), name='regrade_exam_sessions'),

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { ExamInfo } from '../../types';
-import { examsApi, classApi } from '../../services/api';
+import { ExamInfo, ExamScope, ClassRoom, SchoolItem } from '../../types';
+import { examsApi, classApi, authApi } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import {
   Send,
   X,
@@ -14,7 +15,13 @@ import {
   Sparkles,
   Layers,
   Code2,
+  Building2,
+  Globe,
+  Shuffle,
+  Search,
+  Plus,
 } from 'lucide-react';
+import { toast } from 'sonner';
 
 interface AssignExamModalProps {
   exam: ExamInfo;
@@ -23,7 +30,13 @@ interface AssignExamModalProps {
   onAssigned: () => void;
 }
 
-const DEFAULT_CLASSES = ['Toàn trường', '12A1 (HSG Tin)', '12A2', '11A1 (HSG)', '11A2', '10A1', 'Đội tuyển HSG'];
+const formatDatetimeForInput = (isoString?: string | null) => {
+  if (!isoString) return '';
+  const d = new Date(isoString);
+  if (isNaN(d.getTime())) return '';
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
 
 export const AssignExamModal: React.FC<AssignExamModalProps> = ({
   exam,
@@ -31,73 +44,102 @@ export const AssignExamModal: React.FC<AssignExamModalProps> = ({
   onClose,
   onAssigned,
 }) => {
-  if (!isOpen) return null;
+  const { user } = useAuth();
+  const creatorSchool = exam.creator_school || user?.school || 'THPT Quất Lâm';
 
-  const [classList, setClassList] = useState<string[]>(DEFAULT_CLASSES);
-  const [isAssigned, setIsAssigned] = useState<boolean>(exam.is_assigned ?? true);
+  const [examScope, setExamScope] = useState<ExamScope>(exam.exam_scope || 'SCHOOL');
+  const [classRooms, setClassRooms] = useState<ClassRoom[]>([]);
+  const [selectedClassroomIds, setSelectedClassroomIds] = useState<number[]>(
+    Array.isArray(exam.assigned_classrooms) ? exam.assigned_classrooms : []
+  );
   const [assignedClasses, setAssignedClasses] = useState<string>(exam.assigned_classes || 'Toàn trường');
 
-  useEffect(() => {
-    const loadTeacherClasses = async () => {
-      try {
-        const classes = await classApi.getClasses();
-        if (classes && classes.length > 0) {
-          const names = classes.map((c) => c.name);
-          // Gộp 'Toàn trường' lên đầu, sau đó là các lớp do giáo viên quản lý
-          const merged = ['Toàn trường', ...names.filter((n) => n !== 'Toàn trường')];
-          setClassList(merged);
-        }
-      } catch (err) {
-        console.error('Error loading classes for assignment', err);
-      }
-    };
-    loadTeacherClasses();
-  }, []);
+  // Inter-school state
+  const [participatingSchools, setParticipatingSchools] = useState<string[]>(() => {
+    const base = Array.isArray(exam.participating_schools) ? exam.participating_schools : [];
+    return base.length > 0 ? base : [creatorSchool];
+  });
+  const [schoolSearch, setSchoolSearch] = useState<string>('');
+  const [schoolResults, setSchoolResults] = useState<SchoolItem[]>([]);
+  const [customSchoolInput, setCustomSchoolInput] = useState<string>('');
+
   const [accessCode, setAccessCode] = useState<string>(exam.access_code || '');
   const [maxAttempts, setMaxAttempts] = useState<number>(exam.max_attempts || 1);
   const [allowRunCode, setAllowRunCode] = useState<boolean>(exam.allow_run_code ?? true);
-
-  // Scheduled Release Times
-  const formatDatetimeForInput = (isoString?: string | null) => {
-    if (!isoString) return '';
-    const d = new Date(isoString);
-    if (isNaN(d.getTime())) return '';
-    // YYYY-MM-DDTHH:mm
-    const pad = (n: number) => n.toString().padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  };
+  const [shuffleQuestions, setShuffleQuestions] = useState<boolean>(exam.shuffle_questions ?? false);
+  const [shuffleOptions, setShuffleOptions] = useState<boolean>(exam.shuffle_options ?? false);
 
   const [assignedStartTime, setAssignedStartTime] = useState<string>(formatDatetimeForInput(exam.assigned_start_time));
   const [assignedEndTime, setAssignedEndTime] = useState<string>(formatDatetimeForInput(exam.assigned_end_time));
+  const [resultReleaseAt, setResultReleaseAt] = useState<string>(formatDatetimeForInput(exam.result_release_at));
 
-  // Score & Explanation Permission
   const [showScoreAfterTest, setShowScoreAfterTest] = useState<boolean>(exam.show_score_after_test ?? true);
   const [showExplanationAfterTest, setShowExplanationAfterTest] = useState<boolean>(exam.show_explanation_after_test ?? true);
-
-  // CS / ICT Branch Mode
   const [branchMode, setBranchMode] = useState<'SINGLE' | 'BOTH'>(exam.branch_mode || 'SINGLE');
 
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
 
-  const toggleClass = (className: string) => {
-    if (className === 'Toàn trường') {
-      setAssignedClasses('Toàn trường');
-      return;
-    }
+  useEffect(() => {
+    if (!isOpen) return;
+    classApi
+      .getClasses()
+      .then((classes) => setClassRooms(classes || []))
+      .catch((err) => console.error('Error loading classes for assignment', err));
+  }, [isOpen]);
 
-    const currentList = assignedClasses
-      .split(',')
-      .map((c) => c.trim())
-      .filter((c) => c && c !== 'Toàn trường');
+  useEffect(() => {
+    if (!isOpen || examScope !== 'INTER_SCHOOL') return;
+    let active = true;
+    const timer = setTimeout(() => {
+      authApi
+        .getSchools({ search: schoolSearch.trim() || undefined, school_type: 'THPT_ONLY', limit: 80 })
+        .then((res) => {
+          if (active) setSchoolResults(res.results || []);
+        })
+        .catch(() => {
+          if (active) setSchoolResults([]);
+        });
+    }, 250);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [isOpen, examScope, schoolSearch]);
 
-    if (currentList.includes(className)) {
-      const updated = currentList.filter((c) => c !== className);
-      setAssignedClasses(updated.length > 0 ? updated.join(', ') : 'Toàn trường');
-    } else {
-      currentList.push(className);
-      setAssignedClasses(currentList.join(', '));
+  if (!isOpen) return null;
+
+  const toggleClassroom = (cr: ClassRoom) => {
+    setSelectedClassroomIds((prev) => {
+      const exists = prev.includes(cr.id);
+      const nextIds = exists ? prev.filter((id) => id !== cr.id) : [...prev, cr.id];
+      const names = classRooms
+        .filter((c) => nextIds.includes(c.id))
+        .map((c) => c.name);
+      setAssignedClasses(names.length > 0 ? names.join(', ') : '');
+      return nextIds;
+    });
+  };
+
+  const toggleSchool = (schoolName: string) => {
+    const clean = schoolName.trim();
+    if (!clean) return;
+    setParticipatingSchools((prev) => {
+      if (prev.includes(clean)) {
+        if (clean.toLowerCase() === creatorSchool.toLowerCase()) return prev;
+        return prev.filter((s) => s !== clean);
+      }
+      return [...prev, clean];
+    });
+  };
+
+  const handleAddCustomSchool = () => {
+    const clean = customSchoolInput.trim();
+    if (!clean) return;
+    if (!participatingSchools.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+      setParticipatingSchools((prev) => [...prev, clean]);
     }
+    setCustomSchoolInput('');
   };
 
   const handleSaveAssignment = async (assignState: boolean) => {
@@ -105,12 +147,30 @@ export const AssignExamModal: React.FC<AssignExamModalProps> = ({
     setErrorMsg('');
 
     try {
+      const finalSchools =
+        examScope === 'INTER_SCHOOL'
+          ? Array.from(new Set([creatorSchool, ...participatingSchools].filter(Boolean)))
+          : [creatorSchool];
+
+      const finalAssignedClasses =
+        examScope === 'SCHOOL'
+          ? 'Toàn trường'
+          : examScope === 'INTER_SCHOOL'
+          ? assignedClasses.trim() || 'Liên trường'
+          : assignedClasses.trim();
+
       await examsApi.assignExam(exam.id, {
         is_assigned: assignState,
-        assigned_classes: assignedClasses,
+        exam_scope: examScope,
+        participating_schools: finalSchools,
+        assigned_classroom_ids: examScope === 'CLASS' ? selectedClassroomIds : [],
+        assigned_classes: finalAssignedClasses,
         assigned_start_time: assignedStartTime ? new Date(assignedStartTime).toISOString() : null,
         assigned_end_time: assignedEndTime ? new Date(assignedEndTime).toISOString() : null,
+        result_release_at: resultReleaseAt ? new Date(resultReleaseAt).toISOString() : null,
         max_attempts: maxAttempts,
+        shuffle_questions: shuffleQuestions,
+        shuffle_options: shuffleOptions,
         allow_run_code: allowRunCode,
         branch_mode: branchMode,
         show_score_after_test: showScoreAfterTest,
@@ -118,6 +178,7 @@ export const AssignExamModal: React.FC<AssignExamModalProps> = ({
         access_code: accessCode,
         access_type: accessCode ? 'PROTECTED' : 'PUBLIC',
       });
+      toast.success(assignState ? 'Đã lưu cấu hình giao đề thi!' : 'Đã thu hồi đề thi.');
       onAssigned();
       onClose();
     } catch (err: any) {
@@ -127,9 +188,35 @@ export const AssignExamModal: React.FC<AssignExamModalProps> = ({
     }
   };
 
+  const scopeOptions: Array<{
+    key: ExamScope;
+    title: string;
+    desc: string;
+    icon: React.ReactNode;
+  }> = [
+    {
+      key: 'SCHOOL',
+      title: 'Toàn trường',
+      desc: `Tất cả học sinh thuộc ${creatorSchool}`,
+      icon: <Building2 className="h-4 w-4" />,
+    },
+    {
+      key: 'CLASS',
+      title: 'Theo Lớp / Đội tuyển',
+      desc: 'Chỉ học sinh thuộc các lớp được chọn',
+      icon: <Users className="h-4 w-4" />,
+    },
+    {
+      key: 'INTER_SCHOOL',
+      title: 'Liên trường / Cụm',
+      desc: 'Mở cho nhiều trường THPT tham gia',
+      icon: <Globe className="h-4 w-4" />,
+    },
+  ];
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in">
-      <div className="w-full max-w-lg rounded-3xl border border-slate-800 bg-slate-950 shadow-2xl flex flex-col max-h-[90vh]">
+      <div className="w-full max-w-2xl rounded-3xl border border-slate-800 bg-slate-950 shadow-2xl flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-800 p-6 pb-4 shrink-0">
           <div className="flex items-center gap-3">
@@ -137,15 +224,16 @@ export const AssignExamModal: React.FC<AssignExamModalProps> = ({
               <Send className="h-5 w-5 text-white" />
             </div>
             <div>
-              <h3 className="font-bold text-base text-white">GIAO ĐỀ THI CHO HỌC SINH</h3>
+              <h3 className="font-bold text-base text-white">GIAO ĐỀ THI & PHẠM VI TỔ CHỨC</h3>
               <p className="text-xs text-slate-400">
-                Chỉ định lớp và mở quyền cho học sinh vào làm bài
+                Thiết lập phạm vi trường/lớp, trộn đề, hẹn giờ mở đề và công bố điểm
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white transition-colors"
+            aria-label="Đóng hộp thoại giao đề"
+            className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white transition-colors cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -163,55 +251,212 @@ export const AssignExamModal: React.FC<AssignExamModalProps> = ({
           {/* Exam Preview Summary */}
           <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-3.5 space-y-1 text-xs">
             <div className="font-bold text-slate-200 line-clamp-1">{exam.title}</div>
-            <div className="text-slate-400 flex items-center gap-3">
-              <span>⏱️ {exam.duration_minutes} phút</span>
+            <div className="text-slate-400 flex flex-wrap items-center gap-3">
+              <span className="inline-flex items-center gap-1">
+                <Clock className="h-3.5 w-3.5 text-blue-400" /> {exam.duration_minutes} phút
+              </span>
               <span>•</span>
-              <span>📚 {exam.questions_count?.total || 0} câu hỏi</span>
+              <span>{exam.questions_count?.total || 0} câu hỏi</span>
               <span>•</span>
               <span className={exam.is_assigned ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
-                {exam.is_assigned ? '● Đang giao đề' : '○ Bản nháp trong ngân hàng'}
+                {exam.is_assigned ? 'Đang giao đề' : 'Bản nháp'}
               </span>
             </div>
           </div>
 
-          {/* Target Classes Selection */}
-          <div className="space-y-2">
-            <label className="block text-xs font-semibold text-slate-300 flex items-center justify-between">
-              <span className="flex items-center gap-1.5">
-                <Users className="h-4 w-4 text-blue-400" />
-                Lớp / Đối tượng được giao đề:
-              </span>
-              <span className="text-[11px] text-slate-400">Chọn nhanh bên dưới</span>
+          {/* 3-Card Exam Scope Selector */}
+          <div className="space-y-2.5">
+            <label className="block text-xs font-bold text-slate-200">
+              Phạm vi giao đề thi
             </label>
-
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {classList.map((cls) => {
-                const isSelected = assignedClasses.includes(cls);
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {scopeOptions.map((opt) => {
+                const active = examScope === opt.key;
                 return (
                   <button
-                    key={cls}
+                    key={opt.key}
                     type="button"
-                    onClick={() => toggleClass(cls)}
-                    className={`px-3 py-1 rounded-xl text-xs font-semibold transition-all border ${
-                      isSelected
-                        ? 'bg-blue-600 border-blue-500 text-white shadow-sm'
-                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                    onClick={() => setExamScope(opt.key)}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      active
+                        ? 'border-emerald-500 bg-emerald-950/40 ring-1 ring-emerald-500 text-white'
+                        : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:border-slate-700'
                     }`}
                   >
-                    {cls}
+                    <div className={`flex items-center justify-between mb-1 font-bold text-xs ${active ? 'text-emerald-300' : 'text-slate-300'}`}>
+                      <span className="inline-flex items-center gap-1.5">
+                        {opt.icon}
+                        {opt.title}
+                      </span>
+                      {active && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />}
+                    </div>
+                    <p className="text-[11px] leading-snug text-slate-400">{opt.desc}</p>
                   </button>
                 );
               })}
             </div>
-
-            <input
-              type="text"
-              value={assignedClasses}
-              onChange={(e) => setAssignedClasses(e.target.value)}
-              placeholder="Hoặc nhập tên lớp (phân cách bằng dấu phẩy: 12A1, 12A2...)"
-              className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none mt-2"
-            />
           </div>
+
+          {/* Scope-Specific Controls */}
+          {examScope === 'CLASS' && (
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-4 space-y-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-slate-200 inline-flex items-center gap-1.5">
+                  <Users className="h-4 w-4 text-blue-400" />
+                  Chọn Lớp / Đội tuyển được làm bài
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  Đã chọn {selectedClassroomIds.length} lớp
+                </span>
+              </div>
+
+              {classRooms.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto custom-scrollbar pr-1">
+                  {classRooms.map((cr) => {
+                    const checked = selectedClassroomIds.includes(cr.id);
+                    return (
+                      <label
+                        key={cr.id}
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs cursor-pointer transition-colors ${
+                          checked
+                            ? 'border-blue-500/60 bg-blue-950/40 text-blue-200'
+                            : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleClassroom(cr)}
+                            className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span className="font-semibold truncate">{cr.name}</span>
+                        </div>
+                        <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                          {cr.students_count} HS
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-400">Chưa có lớp học nào. Nhập tên lớp thủ công bên dưới:</p>
+              )}
+
+              <input
+                type="text"
+                value={assignedClasses}
+                onChange={(e) => setAssignedClasses(e.target.value)}
+                placeholder="Hoặc nhập tên lớp (phân cách dấu phẩy: 12A1, 12A2...)"
+                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+          )}
+
+          {examScope === 'INTER_SCHOOL' && (
+            <div className="rounded-2xl border border-indigo-500/30 bg-indigo-950/20 p-4 space-y-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-indigo-200 inline-flex items-center gap-1.5">
+                  <Globe className="h-4 w-4 text-indigo-400" />
+                  Danh sách Trường tham gia ({participatingSchools.length})
+                </span>
+                <span className="text-[10px] text-slate-400">Luôn bao gồm trường tạo đề</span>
+              </div>
+
+              {/* Selected school chips */}
+              <div className="flex flex-wrap gap-1.5">
+                {participatingSchools.map((s) => {
+                  const isHost = s.toLowerCase() === creatorSchool.toLowerCase();
+                  return (
+                    <span
+                      key={s}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                        isHost
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                          : 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200'
+                      }`}
+                    >
+                      {s}
+                      {isHost ? (
+                        <span className="text-[9px] uppercase text-emerald-400">(Chủ trì)</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => toggleSchool(s)}
+                          aria-label={`Bỏ chọn ${s}`}
+                          className="ml-0.5 text-indigo-300 hover:text-white cursor-pointer"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+
+              {/* Search Schools */}
+              <div className="relative">
+                <Search className="h-3.5 w-3.5 text-slate-500 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={schoolSearch}
+                  onChange={(e) => setSchoolSearch(e.target.value)}
+                  placeholder="Tìm kiếm trường THPT theo tên (vd: Giao Thủy, Lê Hồng Phong...)"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 pl-8 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+
+              {schoolResults.length > 0 && (
+                <div className="max-h-36 overflow-y-auto custom-scrollbar grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-1">
+                  {schoolResults.map((sc) => {
+                    const selected = participatingSchools.some(
+                      (p) => p.toLowerCase() === sc.name.toLowerCase()
+                    );
+                    return (
+                      <button
+                        key={sc.id}
+                        type="button"
+                        onClick={() => toggleSchool(sc.name)}
+                        className={`text-left rounded-lg border px-2.5 py-1.5 text-[11px] transition-colors cursor-pointer ${
+                          selected
+                            ? 'border-indigo-500 bg-indigo-500/20 text-indigo-200 font-semibold'
+                            : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="truncate">{sc.name}</div>
+                        <div className="text-[10px] text-slate-500 truncate">{sc.province_name}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Custom School Add */}
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={customSchoolInput}
+                  onChange={(e) => setCustomSchoolInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddCustomSchool();
+                    }
+                  }}
+                  placeholder="Hoặc nhập tên trường ngoài danh mục..."
+                  className="flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddCustomSchool}
+                  className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Thêm
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Options Grid: Password & Max Attempts */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
@@ -252,55 +497,58 @@ export const AssignExamModal: React.FC<AssignExamModalProps> = ({
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
                 <Calendar className="h-4 w-4 text-blue-400" />
-                Hẹn giờ mở đề & Hạn chót nộp bài
+                Hẹn giờ mở đề, hạn chót & công bố điểm
               </span>
-              <span className="text-[11px] text-slate-500">Tùy chọn hẹn giờ</span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div>
-                <label className="block text-slate-400 font-semibold mb-1">
-                  Thời gian mở đề (Bắt đầu):
-                </label>
+                <label className="block text-slate-400 font-semibold mb-1">Giờ mở đề:</label>
                 <input
                   type="datetime-local"
                   value={assignedStartTime}
                   onChange={(e) => setAssignedStartTime(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-slate-200 focus:border-blue-500 focus:outline-none font-mono"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-slate-200 focus:border-blue-500 focus:outline-none font-mono text-[11px]"
                 />
-                <p className="text-[10px] text-slate-500 mt-0.5">Để trống nếu cho làm bài ngay</p>
+                <p className="text-[10px] text-slate-500 mt-0.5">Trống = mở ngay</p>
               </div>
 
               <div>
-                <label className="block text-slate-400 font-semibold mb-1">
-                  Hạn chót nộp bài (Kết thúc):
-                </label>
+                <label className="block text-slate-400 font-semibold mb-1">Hạn chót nộp bài:</label>
                 <input
                   type="datetime-local"
                   value={assignedEndTime}
                   onChange={(e) => setAssignedEndTime(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-slate-200 focus:border-blue-500 focus:outline-none font-mono"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-slate-200 focus:border-blue-500 focus:outline-none font-mono text-[11px]"
                 />
-                <p className="text-[10px] text-slate-500 mt-0.5">Để trống nếu không giới hạn hạn chót</p>
+                <p className="text-[10px] text-slate-500 mt-0.5">Trống = không giới hạn</p>
+              </div>
+
+              <div>
+                <label className="block text-slate-400 font-semibold mb-1">Giờ công bố điểm:</label>
+                <input
+                  type="datetime-local"
+                  value={resultReleaseAt}
+                  onChange={(e) => setResultReleaseAt(e.target.value)}
+                  className="w-full rounded-xl border border-amber-500/40 bg-slate-900 px-2.5 py-2 text-amber-200 focus:border-amber-400 focus:outline-none font-mono text-[11px]"
+                />
+                <p className="text-[10px] text-slate-500 mt-0.5">Khóa điểm tới đúng giờ này</p>
               </div>
             </div>
           </div>
 
           {/* Part II Branch Mode Configuration (CS vs ICT) */}
           <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-2.5 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-slate-300 flex items-center gap-1.5">
-                <Layers className="h-4 w-4 text-indigo-400" />
-                Tùy chọn Phân nhánh Phần II (CS & ICT):
-              </span>
-              <span className="text-[10px] text-slate-400">Quy chế thi</span>
-            </div>
+            <span className="font-bold text-slate-300 flex items-center gap-1.5">
+              <Layers className="h-4 w-4 text-indigo-400" />
+              Tùy chọn Phân nhánh Phần II (CS & ICT)
+            </span>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setBranchMode('SINGLE')}
-                className={`p-3 rounded-xl border text-left transition-all ${
+                className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                   branchMode === 'SINGLE'
                     ? 'border-indigo-500 bg-indigo-950/40 text-white ring-1 ring-indigo-500 shadow-sm'
                     : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:border-slate-700'
@@ -311,14 +559,14 @@ export const AssignExamModal: React.FC<AssignExamModalProps> = ({
                   {branchMode === 'SINGLE' && <CheckCircle2 className="h-3.5 w-3.5 text-indigo-400" />}
                 </div>
                 <p className="text-[11px] text-slate-400 leading-relaxed">
-                  Học sinh chỉ được phép chọn 1 trong 2 chuyên đề (CS hoặc ICT). Khóa cứng sau khi chọn.
+                  Học sinh chọn 1 trong 2 chuyên đề (CS hoặc ICT). Khóa cứng sau khi chọn.
                 </p>
               </button>
 
               <button
                 type="button"
                 onClick={() => setBranchMode('BOTH')}
-                className={`p-3 rounded-xl border text-left transition-all ${
+                className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                   branchMode === 'BOTH'
                     ? 'border-indigo-500 bg-indigo-950/40 text-white ring-1 ring-indigo-500 shadow-sm'
                     : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:border-slate-700'
@@ -329,22 +577,53 @@ export const AssignExamModal: React.FC<AssignExamModalProps> = ({
                   {branchMode === 'BOTH' && <CheckCircle2 className="h-3.5 w-3.5 text-indigo-400" />}
                 </div>
                 <p className="text-[11px] text-slate-400 leading-relaxed">
-                  Học sinh được phép làm cả 2 chuyên đề CS và ICT. Thời gian làm bài vẫn giữ nguyên.
+                  Học sinh làm cả 2 chuyên đề CS và ICT trong cùng thời gian thi.
                 </p>
               </button>
             </div>
           </div>
 
-          {/* Score & Explanation View Permissions */}
+          {/* Anti-cheat Shuffle + Score & Explanation View Permissions */}
           <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-2.5 text-xs">
             <span className="font-bold text-slate-300 flex items-center gap-1.5">
               <Sparkles className="h-4 w-4 text-amber-400" />
-              Cài đặt hiển thị kết quả sau khi thi
+              Trộn đề chống gian lận & Hiển thị kết quả
             </span>
 
-            <div className="space-y-2 pt-1">
-              <label className="flex items-center justify-between p-2 rounded-xl bg-slate-900/80 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors">
-                <span className="text-slate-300">Cho phép học sinh xem điểm số ngay sau khi nộp bài</span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+              <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors">
+                <span className="text-slate-300 flex items-center gap-1.5">
+                  <Shuffle className="h-3.5 w-3.5 text-blue-400" />
+                  Đảo thứ tự câu hỏi
+                </span>
+                <input
+                  type="checkbox"
+                  checked={shuffleQuestions}
+                  onChange={(e) => setShuffleQuestions(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors">
+                <span className="text-slate-300 flex items-center gap-1.5">
+                  <Shuffle className="h-3.5 w-3.5 text-indigo-400" />
+                  Đảo đáp án A/B/C/D (Phần I)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={shuffleOptions}
+                  onChange={(e) => setShuffleOptions(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                />
+              </label>
+            </div>
+            <p className="text-[10px] text-slate-500">
+              * Hệ thống luôn giữ nguyên thứ tự các ý a, b, c, d của câu hỏi Đúng/Sai (Phần II).
+            </p>
+
+            <div className="space-y-2">
+              <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors">
+                <span className="text-slate-300">Cho phép học sinh xem điểm số sau khi nộp bài</span>
                 <input
                   type="checkbox"
                   checked={showScoreAfterTest}
@@ -353,7 +632,7 @@ export const AssignExamModal: React.FC<AssignExamModalProps> = ({
                 />
               </label>
 
-              <label className="flex items-center justify-between p-2 rounded-xl bg-slate-900/80 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors">
+              <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors">
                 <span className="text-slate-300">Cho phép học sinh xem đáp án chi tiết sau khi nộp bài</span>
                 <input
                   type="checkbox"
@@ -363,8 +642,11 @@ export const AssignExamModal: React.FC<AssignExamModalProps> = ({
                 />
               </label>
 
-              <label className="flex items-center justify-between p-2 rounded-xl bg-slate-900/80 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors">
-                <span className="text-slate-300 flex items-center gap-1.5"><Code2 className="h-3.5 w-3.5 text-emerald-400" /> Cho phép học sinh sử dụng tính năng Chạy thử Code (IDE)</span>
+              <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors">
+                <span className="text-slate-300 flex items-center gap-1.5">
+                  <Code2 className="h-3.5 w-3.5 text-emerald-400" />
+                  Cho phép học sinh sử dụng tính năng Chạy thử Code (IDE)
+                </span>
                 <input
                   type="checkbox"
                   checked={allowRunCode}
@@ -383,7 +665,7 @@ export const AssignExamModal: React.FC<AssignExamModalProps> = ({
               type="button"
               onClick={() => handleSaveAssignment(false)}
               disabled={isSaving}
-              className="flex items-center gap-1.5 rounded-xl border border-amber-600/40 bg-amber-500/10 px-4 py-2.5 text-xs font-bold text-amber-300 hover:bg-amber-500/20 transition-all disabled:opacity-50"
+              className="flex items-center gap-1.5 rounded-xl border border-amber-600/40 bg-amber-500/10 px-4 py-2.5 text-xs font-bold text-amber-300 hover:bg-amber-500/20 transition-all disabled:opacity-50 cursor-pointer"
             >
               <RotateCcw className="h-4 w-4" />
               <span>Thu hồi (Hủy giao)</span>
@@ -392,7 +674,7 @@ export const AssignExamModal: React.FC<AssignExamModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-slate-800 bg-slate-900 px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white"
+              className="rounded-xl border border-slate-800 bg-slate-900 px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white cursor-pointer"
             >
               Để sau
             </button>
@@ -402,7 +684,7 @@ export const AssignExamModal: React.FC<AssignExamModalProps> = ({
             type="button"
             onClick={() => handleSaveAssignment(true)}
             disabled={isSaving}
-            className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-emerald-600/20 hover:from-emerald-500 hover:to-teal-400 transition-all disabled:opacity-50"
+            className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-emerald-600/20 hover:from-emerald-500 hover:to-teal-400 transition-all disabled:opacity-50 cursor-pointer"
           >
             <CheckCircle2 className="h-4 w-4" />
             <span>{isSaving ? 'Đang cập nhật...' : 'Xác Nhận Giao Đề Ngay'}</span>

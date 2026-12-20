@@ -156,38 +156,38 @@ class ExamViewSet(viewsets.ModelViewSet):
         if user.role == User.Role.ADMIN or user.is_superuser:
             qs = Exam.objects.all().distinct()
         elif user.role == User.Role.TEACHER:
-            # ONLY exams created by this teacher OR shared with this teacher (or shared with all teachers)
-            qs = Exam.objects.filter(
+            from .access_policy import normalize_school_key
+            base_teacher_qs = Exam.objects.filter(
                 models.Q(creator=user) |
                 models.Q(shared_teachers=user) |
-                models.Q(is_shared_with_all_teachers=True)
-            ).distinct()
+                models.Q(is_shared_with_all_teachers=True) |
+                models.Q(sittings__participating_teachers=user)
+            )
+            inter_school_qs = Exam.objects.filter(exam_scope=Exam.ExamScope.INTER_SCHOOL)
+            user_school_key = normalize_school_key(user.school or 'THPT Quất Lâm')
+            inter_ids = []
+            for ex_id, p_schools in inter_school_qs.values_list('id', 'participating_schools'):
+                if not p_schools:
+                    inter_ids.append(ex_id)
+                elif any(normalize_school_key(s) == user_school_key for s in p_schools):
+                    inter_ids.append(ex_id)
+            qs = (base_teacher_qs | Exam.objects.filter(id__in=inter_ids)).distinct()
         else:
-            # For Students: Phải giao đề (is_assigned=True) thì HS mới được thấy và làm
-            # Loại trừ các đề đang nằm trong các Ca thi đang hoạt động (để HS phải nhập room_code)
-            base_qs = Exam.objects.filter(is_active=True, is_assigned=True).exclude(sittings__is_active=True)
-            if not user.class_name or not user.class_name.strip():
-                # Học sinh chưa điền lớp: vẫn thấy các đề giao "Toàn trường" hoặc không giới hạn lớp
-                qs = base_qs.filter(
-                    models.Q(assigned_classes__icontains='Toàn trường') |
-                    models.Q(assigned_classes__exact='') |
-                    models.Q(assigned_classes__isnull=True)
-                ).distinct()
-            else:
-                u_class = user.class_name.strip().lower()
-                all_assigned_rows = base_qs.exclude(assigned_classes__exact='').exclude(assigned_classes__isnull=True).values_list('id', 'assigned_classes')
-                open_exams = base_qs.filter(
-                    models.Q(assigned_classes__icontains='Toàn trường') |
-                    models.Q(assigned_classes__exact='') |
-                    models.Q(assigned_classes__isnull=True)
-                )
-                matched_ids = []
-                for ex_id, assigned_classes_val in all_assigned_rows:
-                    if assigned_classes_val:
-                        assigned_list = [c.strip().lower() for c in assigned_classes_val.split(',')]
-                        if u_class in assigned_list or 'toàn trường' in assigned_list:
-                            matched_ids.append(ex_id)
-                qs = (open_exams | base_qs.filter(id__in=matched_ids)).distinct()
+            # For Students: Use unified multi-school & classroom access policy
+            # Plus include exams already assigned to this student in an active ExamSitting
+            from .access_policy import is_student_eligible_for_exam
+            assigned_sitting_exam_ids = list(
+                SittingAssignment.objects.filter(
+                    student=user,
+                    sitting__is_active=True,
+                ).values_list('exam_id', flat=True)
+            )
+            base_qs = Exam.objects.filter(is_active=True, is_assigned=True).exclude(
+                sittings__is_active=True
+            ).select_related('creator').prefetch_related('assigned_classrooms')
+            eligible_ids = [ex.id for ex in base_qs if is_student_eligible_for_exam(user, ex)[0]]
+            all_ids = set(eligible_ids) | set(assigned_sitting_exam_ids)
+            qs = Exam.objects.filter(id__in=all_ids, is_active=True).distinct()
 
         # Folder filtering (supports subfolders)
         folder_id = self.request.query_params.get('folder_id')
@@ -235,15 +235,6 @@ class ExamViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(creator=self.request.user)
 
-    def perform_update(self, serializer):
-        sitting = serializer.save()
-        if sitting.is_active:
-            for exam in sitting.exams.all():
-                exam.allow_run_code = sitting.allow_run_code
-                exam.show_score_after_test = sitting.show_score_after_test
-                exam.show_explanation_after_test = sitting.show_explanation_after_test
-                exam.save(update_fields=['allow_run_code', 'show_score_after_test', 'show_explanation_after_test', 'updated_at'])
-
     def perform_destroy(self, instance):
         user = self.request.user
         if user != instance.creator and user.role != User.Role.ADMIN and not user.is_superuser:
@@ -252,9 +243,9 @@ class ExamViewSet(viewsets.ModelViewSet):
         instance.delete()
 
     def perform_update(self, serializer):
-        user = self.request.user
+        from .access_policy import can_teacher_control_exam
         exam = self.get_object()
-        if user != exam.creator and user.role != User.Role.ADMIN and not user.is_superuser:
+        if not can_teacher_control_exam(self.request.user, exam):
             from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied("Bạn chỉ có thể chỉnh sửa đề thi do chính mình tạo ra.")
         serializer.save()
@@ -294,6 +285,8 @@ class ExamViewSet(viewsets.ModelViewSet):
         show_score_after_test = _parse_bool(request.data.get('show_score_after_test'), exam.show_score_after_test)
         show_explanation_after_test = _parse_bool(request.data.get('show_explanation_after_test'), exam.show_explanation_after_test)
         allow_run_code = _parse_bool(request.data.get('allow_run_code'), exam.allow_run_code)
+        shuffle_questions = _parse_bool(request.data.get('shuffle_questions'), exam.shuffle_questions)
+        shuffle_options = _parse_bool(request.data.get('shuffle_options'), exam.shuffle_options)
 
         exam.is_assigned = is_assigned
         exam.assigned_classes = assigned_classes
@@ -301,8 +294,25 @@ class ExamViewSet(viewsets.ModelViewSet):
         exam.assigned_end_time = assigned_end_time if assigned_end_time else None
         exam.max_attempts = max_attempts
         exam.allow_run_code = allow_run_code
+        exam.shuffle_questions = shuffle_questions
+        exam.shuffle_options = shuffle_options
         exam.show_score_after_test = show_score_after_test
         exam.show_explanation_after_test = show_explanation_after_test
+
+        if 'exam_scope' in request.data:
+            scope_val = str(request.data.get('exam_scope') or '').upper()
+            if scope_val in [Exam.ExamScope.SCHOOL, Exam.ExamScope.CLASS, Exam.ExamScope.INTER_SCHOOL]:
+                exam.exam_scope = scope_val
+
+        if 'participating_schools' in request.data:
+            p_schools = request.data.get('participating_schools')
+            if isinstance(p_schools, list):
+                exam.participating_schools = [str(s).strip() for s in p_schools if str(s).strip()]
+
+        if 'result_release_at' in request.data:
+            rr_val = request.data.get('result_release_at')
+            exam.result_release_at = rr_val if rr_val else None
+
         branch_mode = request.data.get('branch_mode')
         if branch_mode in [Exam.BranchMode.SINGLE, Exam.BranchMode.BOTH]:
             exam.branch_mode = branch_mode
@@ -314,6 +324,15 @@ class ExamViewSet(viewsets.ModelViewSet):
             exam.access_type = access_type
 
         exam.save()
+
+        if 'assigned_classroom_ids' in request.data:
+            from authentication.models import ClassRoom
+            cr_ids = request.data.get('assigned_classroom_ids')
+            if isinstance(cr_ids, list):
+                valid_crs = ClassRoom.objects.filter(id__in=cr_ids)
+                if not (request.user.is_superuser or request.user.role == User.Role.ADMIN):
+                    valid_crs = valid_crs.filter(teacher=request.user)
+                exam.assigned_classrooms.set(valid_crs)
 
         msg = f"Đã giao đề thi '{exam.title}' thành công cho: {assigned_classes}!" if is_assigned else f"Đã thu hồi / chuyển đề '{exam.title}' về trạng thái Chưa giao (Bản nháp)."
         return Response({
@@ -569,31 +588,27 @@ class QuickJoinExamView(APIView):
                 "message": f"Chào Thầy/Cô, ca thi '{matched_exam.title}' sẵn sàng."
             })
 
-        # Đối với Học sinh: Kiểm tra phân quyền lớp học
-        assigned_cls_raw = (matched_exam.assigned_classes or '').strip()
-        assigned_lower = assigned_cls_raw.lower()
-        if assigned_cls_raw and 'toàn trường' not in assigned_lower and 'toan truong' not in assigned_lower:
-            user_class = (user.class_name or '').strip().lower()
-            assigned_list = [c.strip().lower() for c in assigned_cls_raw.split(',') if c.strip()]
-            if user_class not in assigned_list:
-                return Response({
-                    "success": False,
-                    "status": "CLASS_NOT_ALLOWED",
-                    "detail": f"Đề thi này chỉ dành cho các lớp: {matched_exam.assigned_classes}. Lớp của bạn là '{user.class_name or 'Chưa phân lớp'}'."
-                }, status=status.HTTP_403_FORBIDDEN)
-
-        # Kiểm tra thời gian bắt đầu và kết thúc
-        from django.utils import timezone
-        now = timezone.now()
-        if matched_exam.assigned_start_time and now < matched_exam.assigned_start_time:
-            start_str = matched_exam.assigned_start_time.strftime("%H:%M ngày %d/%m/%Y")
+        # Đối với Học sinh: Kiểm tra phân quyền đa trường & lớp học thống nhất
+        from .access_policy import is_student_eligible_for_exam
+        eligible, reason = is_student_eligible_for_exam(user, matched_exam)
+        if not eligible:
             return Response({
                 "success": False,
-                "status": "NOT_STARTED",
-                "detail": f"Ca thi '{matched_exam.title}' chưa đến giờ mở. Thời gian bắt đầu: {start_str}."
-            }, status=status.HTTP_400_BAD_REQUEST)
+                "status": "CLASS_NOT_ALLOWED",
+                "detail": reason,
+            }, status=status.HTTP_403_FORBIDDEN)
 
-        if matched_exam.assigned_end_time and now > matched_exam.assigned_end_time:
+        # Kiểm tra hạn chót nộp bài (nếu chưa có phiên IN_PROGRESS)
+        from django.utils import timezone
+        from assessment.models import ExamSession
+        now = timezone.now()
+        in_progress = ExamSession.objects.filter(
+            exam=matched_exam,
+            student=user,
+            status=ExamSession.Status.IN_PROGRESS
+        ).first()
+
+        if matched_exam.assigned_end_time and now > matched_exam.assigned_end_time and not in_progress:
             end_str = matched_exam.assigned_end_time.strftime("%H:%M ngày %d/%m/%Y")
             return Response({
                 "success": False,
@@ -601,29 +616,8 @@ class QuickJoinExamView(APIView):
                 "detail": f"Ca thi '{matched_exam.title}' đã kết thúc lúc {end_str}."
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Kiểm tra số lần làm bài
-        from assessment.models import ExamSession
-        completed_sessions = ExamSession.objects.filter(
-            exam=matched_exam,
-            student=user,
-            status__in=[ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]
-        ).count()
-
-        if matched_exam.max_attempts and completed_sessions >= matched_exam.max_attempts:
-            in_progress = ExamSession.objects.filter(
-                exam=matched_exam,
-                student=user,
-                status=ExamSession.Status.IN_PROGRESS
-            ).first()
-            if not in_progress:
-                return Response({
-                    "success": False,
-                    "status": "MAX_ATTEMPTS_REACHED",
-                    "detail": f"Bạn đã hoàn thành tối đa số lượt thi cho phép ({matched_exam.max_attempts}/{matched_exam.max_attempts} lượt) cho đề thi này."
-                }, status=status.HTTP_400_BAD_REQUEST)
-
         # Kiểm tra mật khẩu vào thi (Access Code)
-        if matched_exam.access_type == Exam.AccessType.PROTECTED:
+        if matched_exam.access_type == Exam.AccessType.PROTECTED and matched_exam.access_code:
             import hmac
             provided_pass = access_password or raw_code
             if not hmac.compare_digest(provided_pass.strip(), matched_exam.access_code.strip()):
@@ -636,13 +630,33 @@ class QuickJoinExamView(APIView):
                     "detail": "Đề thi yêu cầu Mật khẩu ca thi."
                 })
 
+        # Kiểm tra số lần làm bài
+        completed_sessions = ExamSession.objects.filter(
+            exam=matched_exam,
+            student=user,
+            status__in=[ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]
+        ).count()
+
+        if matched_exam.max_attempts and completed_sessions >= matched_exam.max_attempts and not in_progress:
+            return Response({
+                "success": False,
+                "status": "MAX_ATTEMPTS_REACHED",
+                "detail": f"Bạn đã hoàn thành tối đa số lượt thi cho phép ({matched_exam.max_attempts}/{matched_exam.max_attempts} lượt) cho đề thi này."
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        is_lobby = bool(matched_exam.assigned_start_time and now < matched_exam.assigned_start_time and not in_progress)
         return Response({
             "success": True,
             "status": "CAN_ENTER",
+            "is_lobby": is_lobby,
             "exam_id": matched_exam.id,
             "title": matched_exam.title,
             "duration_minutes": matched_exam.duration_minutes,
-            "message": f"Ca thi '{matched_exam.title}' hợp lệ. Đang vào phòng thi..."
+            "message": (
+                f"Đề thi '{matched_exam.title}' chưa đến giờ mở — đang chuyển vào Phòng chờ thi..."
+                if is_lobby
+                else f"Ca thi '{matched_exam.title}' hợp lệ. Đang vào phòng thi..."
+            )
         })
 
     def _handle_sitting_join(self, request, sitting, access_password):
@@ -678,31 +692,24 @@ class QuickJoinExamView(APIView):
             })
 
         # ===== Kiểm tra Học sinh =====
-
-        # Kiểm tra lớp học
-        assigned_cls_raw = (sitting.assigned_classes or '').strip()
-        assigned_lower = assigned_cls_raw.lower()
-        if assigned_cls_raw and 'toàn trường' not in assigned_lower and 'toan truong' not in assigned_lower:
-            user_class = (user.class_name or '').strip().lower()
-            assigned_list = [c.strip().lower() for c in assigned_cls_raw.split(',') if c.strip()]
-            if user_class not in assigned_list:
-                return Response({
-                    "success": False,
-                    "status": "CLASS_NOT_ALLOWED",
-                    "detail": f"Ca thi này chỉ dành cho các lớp: {sitting.assigned_classes}. Lớp của bạn là '{user.class_name or 'Chưa phân lớp'}'."
-                }, status=status.HTTP_403_FORBIDDEN)
-
-        # Kiểm tra thời gian
-        now = timezone.now()
-        if sitting.start_time and now < sitting.start_time:
-            start_str = sitting.start_time.strftime("%H:%M ngày %d/%m/%Y")
+        from .access_policy import is_student_eligible_for_sitting
+        eligible, reason = is_student_eligible_for_sitting(user, sitting)
+        if not eligible:
             return Response({
                 "success": False,
-                "status": "NOT_STARTED",
-                "detail": f"Ca thi '{sitting.name}' chưa đến giờ mở. Thời gian bắt đầu: {start_str}."
-            }, status=status.HTTP_400_BAD_REQUEST)
+                "status": "CLASS_NOT_ALLOWED",
+                "detail": reason,
+            }, status=status.HTTP_403_FORBIDDEN)
 
-        if sitting.end_time and now > sitting.end_time:
+        # Kiểm tra hạn chót (nếu chưa có phiên đang làm dở trong ca thi này)
+        now = timezone.now()
+        has_in_progress = ExamSession.objects.filter(
+            student=user,
+            exam__in=sitting.exams.all(),
+            status=ExamSession.Status.IN_PROGRESS,
+        ).exists()
+
+        if sitting.end_time and now > sitting.end_time and not has_in_progress:
             end_str = sitting.end_time.strftime("%H:%M ngày %d/%m/%Y")
             return Response({
                 "success": False,
@@ -738,7 +745,6 @@ class QuickJoinExamView(APIView):
 
         if assigned_exam is None:
             if sitting.distribution_mode == ExamSitting.DistributionMode.MANUAL:
-                # Chế độ thủ công: trả về danh sách đề cho HS chọn
                 exam_choices = [
                     {'id': e.id, 'title': e.title, 'duration_minutes': e.duration_minutes}
                     for e in sitting.exams.filter(is_active=True).order_by('id')
@@ -763,28 +769,34 @@ class QuickJoinExamView(APIView):
             status__in=[ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]
         ).count()
 
-        if sitting.max_attempts and completed >= sitting.max_attempts:
-            in_progress = ExamSession.objects.filter(
-                exam=assigned_exam,
-                student=user,
-                status=ExamSession.Status.IN_PROGRESS
-            ).first()
-            if not in_progress:
-                return Response({
-                    "success": False,
-                    "status": "MAX_ATTEMPTS_REACHED",
-                    "detail": f"Bạn đã hoàn thành tối đa {sitting.max_attempts} lượt thi cho Ca thi này."
-                }, status=status.HTTP_400_BAD_REQUEST)
+        in_progress = ExamSession.objects.filter(
+            exam=assigned_exam,
+            student=user,
+            status=ExamSession.Status.IN_PROGRESS
+        ).first()
 
+        if sitting.max_attempts and completed >= sitting.max_attempts and not in_progress:
+            return Response({
+                "success": False,
+                "status": "MAX_ATTEMPTS_REACHED",
+                "detail": f"Bạn đã hoàn thành tối đa {sitting.max_attempts} lượt thi cho Ca thi này."
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        is_lobby = bool(sitting.start_time and now < sitting.start_time and not in_progress)
         return Response({
             "success": True,
             "status": "CAN_ENTER",
+            "is_lobby": is_lobby,
             "exam_id": assigned_exam.id,
             "title": assigned_exam.title,
             "duration_minutes": assigned_exam.duration_minutes,
             "sitting_id": sitting.id,
             "sitting_name": sitting.name,
-            "message": f"Ca thi '{sitting.name}' — Bạn được phân đề '{assigned_exam.title}'. Đang vào phòng thi..."
+            "message": (
+                f"Ca thi '{sitting.name}' chưa đến giờ mở — đang chuyển vào Phòng chờ thi với đề '{assigned_exam.title}'..."
+                if is_lobby
+                else f"Ca thi '{sitting.name}' — Bạn được phân đề '{assigned_exam.title}'. Đang vào phòng thi..."
+            )
         })
 
 
@@ -1490,22 +1502,37 @@ class ExamPreviewView(APIView):
 
 class ExamAnalyticsView(APIView):
     """
-    Comprehensive Exam Analytics API: Score distribution, averages, question difficulty and discrimination index,
-    with class-level filtering, student ranking scoreboard, and cross-class comparison.
+    Comprehensive Exam Analytics API (Multi-school + HSG Awards + TN THPT MoET Stats):
+    - Filtering by School & Class
+    - Cross-school & Cross-class Comparison
+    - Configurable HSG Award calculation
+    - TN THPT Analytics (0.5/0.25 distribution, failing <= 1.0, CS vs ICT, NB/TH/VD/VDC, 5 competencies)
     """
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, exam_id):
+        import statistics
         from assessment.models import ExamSession, StudentAnswer
         from authentication.models import User, ClassRoom
-        from exams.models import SittingAssignment
+        from .access_policy import (
+            can_teacher_view_exam,
+            can_teacher_control_exam,
+            get_assigned_students_queryset,
+            normalize_school_key,
+        )
+        from .hsg_report import resolve_award_config, compute_hsg_awards
+        from .competency_classifier import infer_competency_category
         from django.utils import timezone
 
-        exam = get_object_or_404(Exam, id=exam_id)
+        exam = get_object_or_404(Exam.objects.select_related('creator'), id=exam_id)
         if not (request.user.role in [User.Role.ADMIN, User.Role.TEACHER] or request.user.is_superuser):
             return Response({"detail": "Chỉ có Giáo viên hoặc Super Admin mới có quyền xem phân tích đề thi."}, status=status.HTTP_403_FORBIDDEN)
-        if not (request.user.is_superuser or request.user.role == User.Role.ADMIN or exam.creator == request.user or exam.shared_teachers.filter(id=request.user.id).exists() or exam.is_shared_with_all_teachers):
+        if not can_teacher_view_exam(request.user, exam):
             return Response({"detail": "Bạn không có quyền truy cập đề thi của giáo viên khác."}, status=status.HTTP_403_FORBIDDEN)
+
+        can_control = can_teacher_control_exam(request.user, exam)
+        score_released, _ = exam.are_results_released()
+        active_award_cfg = resolve_award_config(exam, request.query_params)
 
         all_sessions = ExamSession.objects.filter(
             exam=exam,
@@ -1522,51 +1549,187 @@ class ExamAnalyticsView(APIView):
             'answers__question__options',
         )
 
-        # 1. Discover all available classes for this exam
+        # 1. Discover all available schools & classes
+        school_set = set()
         class_set = set()
-        for s in all_sessions:
+        all_sessions_list = list(all_sessions)
+        for s in all_sessions_list:
+            school_val = (s.student.school or 'THPT Quất Lâm').strip()
+            if school_val:
+                school_set.add(school_val)
             if s.student.class_name and s.student.class_name.strip():
                 class_set.add(s.student.class_name.strip())
             for cr in s.student.enrolled_classrooms.all():
                 if cr.name and cr.name.strip():
                     class_set.add(cr.name.strip())
 
-        if exam.assigned_classes and exam.assigned_classes.strip():
-            assigned_raw = [c.strip() for c in exam.assigned_classes.split(',') if c.strip()]
-            if any(c.lower() == 'toàn trường' for c in assigned_raw):
-                for cls_val in User.objects.filter(role=User.Role.STUDENT, status=User.Status.ACTIVE).exclude(class_name='').values_list('class_name', flat=True).distinct():
-                    if cls_val and cls_val.strip():
-                        class_set.add(cls_val.strip())
-                for cr_name in ClassRoom.objects.values_list('name', flat=True).distinct():
-                    if cr_name and cr_name.strip():
-                        class_set.add(cr_name.strip())
-            else:
-                for c_clean in assigned_raw:
-                    class_set.add(c_clean)
+        assigned_all_qs = get_assigned_students_queryset(exam).prefetch_related('enrolled_classrooms')
+        for stu in assigned_all_qs.only('id', 'school', 'class_name'):
+            if (stu.school or '').strip():
+                school_set.add(stu.school.strip())
+            if (stu.class_name or '').strip():
+                class_set.add(stu.class_name.strip())
 
+        available_schools = sorted(list(school_set))
         available_classes = sorted(list(class_set))
 
-        # 2. Check if a specific class is requested
+        # 2. Check requested school & class filters
+        requested_school = request.query_params.get('school', '').strip()
+        selected_school = requested_school if (requested_school and requested_school != 'ALL') else 'ALL'
+        selected_school_key = normalize_school_key(selected_school) if selected_school != 'ALL' else ''
+
         requested_class = request.query_params.get('class_name', '').strip()
-        if requested_class and requested_class != 'ALL':
-            sessions = all_sessions.filter(
-                models.Q(student__class_name__iexact=requested_class) |
-                models.Q(student__enrolled_classrooms__name__iexact=requested_class)
-            ).distinct()
-            selected_class = requested_class
-        else:
-            sessions = all_sessions
-            selected_class = 'ALL'
+        selected_class = requested_class if (requested_class and requested_class != 'ALL') else 'ALL'
+
+        def _session_matches_school(sess):
+            if not selected_school_key:
+                return True
+            return normalize_school_key(sess.student.school or 'THPT Quất Lâm') == selected_school_key
+
+        def _session_matches_class(sess):
+            if selected_class == 'ALL':
+                return True
+            target = selected_class.lower()
+            if sess.student.class_name and sess.student.class_name.strip().lower() == target:
+                return True
+            return any(cr.name.strip().lower() == target for cr in sess.student.enrolled_classrooms.all())
+
+        # Compute full-cohort ranks & awards (best attempt per student for fair medal tally)
+        best_all_by_stu = {}
+        for s in all_sessions_list:
+            prev = best_all_by_stu.get(s.student_id)
+            if prev is None or float(s.total_score) > float(prev.total_score):
+                best_all_by_stu[s.student_id] = s
+        best_sorted = sorted(
+            best_all_by_stu.values(),
+            key=lambda s: (-float(s.total_score), s.submit_time or timezone.now())
+        )
+        rank_overall_map = {}
+        lsc, lrk = None, 0
+        for idx, s in enumerate(best_sorted, start=1):
+            sc = float(s.total_score)
+            if lsc is None or abs(sc - lsc) > 1e-6:
+                lrk, lsc = idx, sc
+            rank_overall_map[s.student_id] = lrk
+
+        rank_school_map = {}
+        by_school_best = {}
+        for s in best_sorted:
+            sk = normalize_school_key(s.student.school or 'THPT Quất Lâm')
+            by_school_best.setdefault(sk, []).append(s)
+        for sk, grp in by_school_best.items():
+            lsc, lrk = None, 0
+            for idx, s in enumerate(grp, start=1):
+                sc = float(s.total_score)
+                if lsc is None or abs(sc - lsc) > 1e-6:
+                    lrk, lsc = idx, sc
+                rank_school_map[s.student_id] = lrk
+
+        cohort_award_rows = [
+            {
+                'student_id': s.student_id,
+                'student_name': s.student.full_name or s.student.username,
+                'school_name': (s.student.school or 'THPT Quất Lâm').strip(),
+                'total_score': round(float(s.total_score), 2),
+            }
+            for s in best_sorted
+        ]
+        full_awards_meta = compute_hsg_awards(cohort_award_rows, active_award_cfg)
+        award_map_by_stu = {r['student_id']: (r['award_code'], r['award_label']) for r in cohort_award_rows}
+
+        # Filter sessions by school & class
+        filtered_sessions_list = [
+            s for s in all_sessions_list
+            if _session_matches_school(s) and _session_matches_class(s)
+        ]
+        filtered_session_ids = [s.id for s in filtered_sessions_list]
+        sessions = all_sessions.filter(id__in=filtered_session_ids)
 
         max_scale = float(exam.part1_total_points + exam.part2_total_points) or 20.0
 
-        # 3. Cross-class Comparison Summary
+        # 3. Cross-school Comparison Summary
+        import re as _re
+        def _pick_better_sc_name(curr: str, cand: str) -> str:
+            c_clean = _re.sub(r'^trường\s+', '', cand.strip(), flags=_re.IGNORECASE).strip() or cand.strip()
+            if not curr:
+                return c_clean
+            curr_has_uni = any(ord(ch) > 127 for ch in curr)
+            cand_has_uni = any(ord(ch) > 127 for ch in c_clean)
+            if cand_has_uni and not curr_has_uni:
+                return c_clean
+            if len(c_clean) < len(curr) and (cand_has_uni == curr_has_uni):
+                return c_clean
+            return curr
+
+        schools_comparison_map = {}
+        for s in best_sorted:
+            sn = (s.student.school or 'THPT Quất Lâm').strip()
+            skey = normalize_school_key(sn) or 'chua ro truong'
+            if skey not in schools_comparison_map:
+                schools_comparison_map[skey] = {
+                    'school_name': _pick_better_sc_name('', sn),
+                    'scores': [],
+                    'p1_scores': [],
+                    'p2_scores': [],
+                    'first_count': 0,
+                    'second_count': 0,
+                    'third_count': 0,
+                    'honorable_count': 0,
+                }
+            else:
+                schools_comparison_map[skey]['school_name'] = _pick_better_sc_name(
+                    schools_comparison_map[skey]['school_name'], sn
+                )
+            entry = schools_comparison_map[skey]
+            sc = float(s.total_score)
+            entry['scores'].append(sc)
+            entry['p1_scores'].append(float(s.part1_score))
+            entry['p2_scores'].append(float(s.part2_score))
+            aw_code, _ = award_map_by_stu.get(s.student_id, ('NONE', '—'))
+            if aw_code == 'FIRST':
+                entry['first_count'] += 1
+            elif aw_code == 'SECOND':
+                entry['second_count'] += 1
+            elif aw_code == 'THIRD':
+                entry['third_count'] += 1
+            elif aw_code == 'HONORABLE':
+                entry['honorable_count'] += 1
+
+        schools_comparison = []
+        for _skey, e in schools_comparison_map.items():
+            sn = e['school_name']
+            cnt = len(e['scores'])
+            pass_cnt = sum(1 for sc in e['scores'] if sc >= 0.5 * max_scale)
+            tot_aw = e['first_count'] + e['second_count'] + e['third_count'] + e['honorable_count']
+            schools_comparison.append({
+                'school_name': sn,
+                'total_submissions': cnt,
+                'average_score': round(sum(e['scores']) / cnt, 2) if cnt else 0.0,
+                'part1_avg': round(sum(e['p1_scores']) / cnt, 2) if cnt else 0.0,
+                'part2_avg': round(sum(e['p2_scores']) / cnt, 2) if cnt else 0.0,
+                'median_score': round(statistics.median(e['scores']), 2) if cnt else 0.0,
+                'highest_score': round(max(e['scores']), 2) if cnt else 0.0,
+                'lowest_score': round(min(e['scores']), 2) if cnt else 0.0,
+                'pass_rate': round((pass_cnt / cnt) * 100, 1) if cnt else 0.0,
+                'first_count': e['first_count'],
+                'second_count': e['second_count'],
+                'third_count': e['third_count'],
+                'honorable_count': e['honorable_count'],
+                'total_awards': tot_aw,
+            })
+        schools_comparison.sort(key=lambda x: (-x['average_score'], -x['total_awards'], -x['highest_score']))
+        for idx_tr, sc_item in enumerate(schools_comparison, start=1):
+            sc_item['team_rank'] = idx_tr
+
+        # 3b. Cross-class Comparison Summary
         classes_comparison = []
         for cls_name in available_classes:
             cls_sessions = [
-                s for s in all_sessions
-                if (s.student.class_name and s.student.class_name.strip().lower() == cls_name.lower()) or
-                   any(cr.name.strip().lower() == cls_name.lower() for cr in s.student.enrolled_classrooms.all())
+                s for s in all_sessions_list
+                if _session_matches_school(s) and (
+                    (s.student.class_name and s.student.class_name.strip().lower() == cls_name.lower()) or
+                    any(cr.name.strip().lower() == cls_name.lower() for cr in s.student.enrolled_classrooms.all())
+                )
             ]
             if cls_sessions:
                 cls_scores = [float(s.total_score) for s in cls_sessions]
@@ -1594,20 +1757,16 @@ class ExamAnalyticsView(APIView):
                     "pass_rate": pass_rate
                 })
 
-        # Helper: lấy queryset học sinh được giao đề (có áp dụng lọc lớp nếu selected_class != 'ALL')
+        # Helper: lấy queryset học sinh được giao đề (cô lập theo trường + lọc trường/lớp)
         def get_assigned_students_qs():
             from django.db.models import Q
-            if not (exam.assigned_classes and exam.assigned_classes.strip()):
-                return User.objects.none()
-            assigned_list = [c.strip() for c in exam.assigned_classes.split(',') if c.strip()]
-            if any(c.lower() == 'toàn trường' for c in assigned_list):
-                qs = User.objects.filter(role=User.Role.STUDENT, status=User.Status.ACTIVE)
-            else:
-                q_assign = Q()
-                for c in assigned_list:
-                    q_assign |= Q(class_name__iexact=c) | Q(enrolled_classrooms__name__iexact=c)
-                qs = User.objects.filter(q_assign, role=User.Role.STUDENT, status=User.Status.ACTIVE).distinct()
-
+            qs = assigned_all_qs
+            if selected_school_key:
+                matched_ids = [
+                    u.id for u in qs.only('id', 'school')
+                    if normalize_school_key(u.school or 'THPT Quất Lâm') == selected_school_key
+                ]
+                qs = qs.filter(id__in=matched_ids)
             if selected_class != 'ALL':
                 qs = qs.filter(
                     Q(class_name__iexact=selected_class) |
@@ -1617,7 +1776,6 @@ class ExamAnalyticsView(APIView):
 
         def build_pending_students_entries(submitted_ids_set):
             entries = []
-            # Lấy thêm các phiên đang làm bài (IN_PROGRESS)
             in_prog_qs = ExamSession.objects.filter(
                 exam=exam,
                 status=ExamSession.Status.IN_PROGRESS
@@ -1627,13 +1785,9 @@ class ExamAnalyticsView(APIView):
                 'student__password',
                 'student__two_factor_secret',
             ).prefetch_related('student__enrolled_classrooms')
-            if selected_class != 'ALL':
-                in_prog_qs = in_prog_qs.filter(
-                    models.Q(student__class_name__iexact=selected_class) |
-                    models.Q(student__enrolled_classrooms__name__iexact=selected_class)
-                ).distinct()
+            in_prog_list = [s for s in in_prog_qs if _session_matches_school(s) and _session_matches_class(s)]
 
-            in_prog_map = {s.student_id: s for s in in_prog_qs}
+            in_prog_map = {s.student_id: s for s in in_prog_list}
             pending_stu_ids = [sid for sid in in_prog_map if sid not in submitted_ids_set]
             attempt_counts_map = dict(
                 ExamSession.objects.filter(exam=exam, student_id__in=pending_stu_ids)
@@ -1652,7 +1806,9 @@ class ExamAnalyticsView(APIView):
                 entries.append({
                     "session_id": s.id,
                     "student_id": s.student_id,
+                    "student_code": s.student.student_id or s.student.username,
                     "student_name": s.student.full_name or s.student.username,
+                    "student_school": (s.student.school or 'THPT Quất Lâm').strip(),
                     "student_class": cls_display,
                     "total_score": None,
                     "percentage": None,
@@ -1666,7 +1822,11 @@ class ExamAnalyticsView(APIView):
                     "submission_type_display": "Đang làm bài",
                     "violation_count": s.violation_count,
                     "grade_classification": None,
-                    "grade_classification_display": "Đang làm bài"
+                    "grade_classification_display": "Đang làm bài",
+                    "rank_overall": None,
+                    "rank_in_school": None,
+                    "award_code": "NONE",
+                    "award_label": "—",
                 })
 
             assigned_qs = get_assigned_students_qs()
@@ -1677,7 +1837,9 @@ class ExamAnalyticsView(APIView):
                     entries.append({
                         "session_id": None,
                         "student_id": student.id,
+                        "student_code": student.student_id or student.username,
                         "student_name": student.full_name or student.username,
+                        "student_school": (student.school or 'THPT Quất Lâm').strip(),
                         "student_class": cls_display,
                         "total_score": None,
                         "percentage": None,
@@ -1691,18 +1853,27 @@ class ExamAnalyticsView(APIView):
                         "submission_type_display": "",
                         "violation_count": 0,
                         "grade_classification": None,
-                        "grade_classification_display": "Chưa làm"
+                        "grade_classification_display": "Chưa làm",
+                        "rank_overall": None,
+                        "rank_in_school": None,
+                        "award_code": "NONE",
+                        "award_label": "—",
                     })
             return entries, assigned_qs.count()
 
-        # 4. Handle empty filtered sessions (vẫn trả về danh sách học sinh Đang làm / Chưa làm)
-        total_submissions = sessions.count()
+        # 4. Handle empty filtered sessions
+        total_submissions = len(filtered_sessions_list)
         if total_submissions == 0:
             pending_entries, assigned_count = build_pending_students_entries(set())
             return Response({
                 "exam_id": exam.id,
                 "exam_title": exam.title,
                 "exam_type": exam.exam_type,
+                "exam_scope": exam.exam_scope,
+                "can_control": can_control,
+                "results_released": score_released,
+                "result_release_at": exam.result_release_at.isoformat() if exam.result_release_at else None,
+                "award_config": active_award_cfg,
                 "include_student_question_details": True,
                 "total_submissions": 0,
                 "average_score": 0.0,
@@ -1712,10 +1883,14 @@ class ExamAnalyticsView(APIView):
                 "score_distribution": [],
                 "questions_analysis": [],
                 "branch_stats": {"CS": 0, "ICT": 0, "BOTH": 0},
+                "available_schools": available_schools,
+                "selected_school": selected_school,
                 "available_classes": available_classes,
                 "selected_class": selected_class,
                 "class_student_results": [],
                 "classes_comparison": classes_comparison,
+                "schools_comparison": schools_comparison,
+                "thpt_analytics": None,
                 "submission_rate": {"submitted": 0, "total_assigned": assigned_count, "percentage": 0.0},
                 "per_student_scores": pending_entries,
                 "per_question_breakdown": []
@@ -1811,13 +1986,20 @@ class ExamAnalyticsView(APIView):
             sub_type_code, sub_type_label = s.get_resolved_submission_type()
             dur_sec = s.get_duration_spent_seconds()
 
+            aw_code, aw_label = award_map_by_stu.get(s.student_id, ('NONE', '—'))
+            stu_school_disp = (s.student.school or 'THPT Quất Lâm').strip()
             class_student_results.append({
                 "rank": rank,
+                "rank_overall": rank_overall_map.get(s.student_id, rank),
+                "rank_in_school": rank_school_map.get(s.student_id, rank),
+                "award_code": aw_code,
+                "award_label": aw_label,
                 "session_id": s.id,
                 "student_id": s.student.id,
                 "full_name": s.student.full_name or s.student.username,
                 "username": s.student.username,
                 "student_code": s.student.student_id or s.student.username,
+                "student_school": stu_school_disp,
                 "class_name": cls_display,
                 "part1_score": float(s.part1_score),
                 "part2_score": float(s.part2_score),
@@ -1889,30 +2071,13 @@ class ExamAnalyticsView(APIView):
                 "competency_category": q.competency_category
             })
 
-        # --- Submission Rate ---
-        total_assigned = 0
-        # Try SittingAssignment first
-        sitting_assignments = SittingAssignment.objects.filter(sitting__exams=exam)
-        if sitting_assignments.exists():
-            total_assigned = sitting_assignments.values('student').distinct().count()
-        else:
-            # Count from assigned_classes
-            if exam.assigned_classes and exam.assigned_classes.strip():
-                assigned_class_list = [c.strip() for c in exam.assigned_classes.split(',') if c.strip()]
-                if any(c.lower() == 'toàn trường' for c in assigned_class_list):
-                    total_assigned = User.objects.filter(role=User.Role.STUDENT, status=User.Status.ACTIVE).count()
-                else:
-                    from django.db.models import Q
-                    q = Q()
-                    for c in assigned_class_list:
-                        q |= Q(class_name__iexact=c) | Q(enrolled_classrooms__name__iexact=c)
-                    total_assigned = User.objects.filter(q, role=User.Role.STUDENT, status=User.Status.ACTIVE).distinct().count()
-            else:
-                total_assigned = total_submissions  # fallback
+        # --- Submission Rate (multi-school isolated) ---
+        assigned_filtered_count = get_assigned_students_qs().count()
+        total_assigned = max(assigned_filtered_count, total_submissions)
 
         submission_rate = {
             "submitted": total_submissions,
-            "total_assigned": max(total_assigned, total_submissions),
+            "total_assigned": total_assigned,
             "percentage": round((total_submissions / max(total_assigned, 1)) * 100, 2)
         }
 
@@ -1924,8 +2089,14 @@ class ExamAnalyticsView(APIView):
             per_student_scores.append({
                 "session_id": sr['session_id'],
                 "student_id": sr['student_id'],
+                "student_code": sr.get('student_code', ''),
                 "student_name": sr['full_name'],
+                "student_school": sr.get('student_school', 'THPT Quất Lâm'),
                 "student_class": sr['class_name'],
+                "rank_overall": sr.get('rank_overall'),
+                "rank_in_school": sr.get('rank_in_school'),
+                "award_code": sr.get('award_code', 'NONE'),
+                "award_label": sr.get('award_label', '—'),
                 "total_score": sr['total_score'],
                 "cs_total_score": sr.get('cs_total_score'),
                 "ict_total_score": sr.get('ict_total_score'),
@@ -2091,10 +2262,145 @@ class ExamAnalyticsView(APIView):
 
             per_question_breakdown.append(item_payload)
 
+        # --- TN THPT Standard Analytics (MoET distribution, failing <= 1.0, CS vs ICT, NB/TH/VD/VDC, 5 competencies) ---
+        def _build_fine_bins(step_val: float):
+            bins = []
+            num_bins = int(round(max_scale / step_val))
+            for i in range(num_bins):
+                lo = round(i * step_val, 2)
+                hi = round((i + 1) * step_val, 2)
+                lbl = f"{hi:g}" if num_bins <= 25 else f"{lo:g}-{hi:g}"
+                count = 0
+                for sc in scores:
+                    if i == 0:
+                        if lo <= sc <= hi + 1e-6:
+                            count += 1
+                    else:
+                        if lo + 1e-6 < sc <= hi + 1e-6:
+                            count += 1
+                bins.append({"range": f"{lo:g}-{hi:g}", "label": lbl, "min": lo, "max": hi, "count": count})
+            return bins
+
+        step_05 = 0.5 if max_scale <= 10.01 else round(max_scale / 20.0, 2)
+        step_025 = 0.25 if max_scale <= 10.01 else round(max_scale / 40.0, 2)
+        fine_05 = _build_fine_bins(step_05)
+        fine_025 = _build_fine_bins(step_025)
+        mode_bin = max(fine_05, key=lambda b: b['count']) if fine_05 else None
+
+        failing_threshold = 1.0 if max_scale <= 10.01 else round(0.1 * max_scale, 2)
+        failing_students = []
+        seen_fail_stu = set()
+        for sr in class_student_results:
+            if sr['total_score'] <= failing_threshold + 1e-6 and sr['student_id'] not in seen_fail_stu:
+                seen_fail_stu.add(sr['student_id'])
+                failing_students.append({
+                    "student_id": sr['student_id'],
+                    "student_name": sr['full_name'],
+                    "student_school": sr.get('student_school', 'THPT Quất Lâm'),
+                    "student_class": sr['class_name'],
+                    "total_score": sr['total_score'],
+                })
+
+        pass_count = sum(1 for sc in scores if sc >= 0.5 * max_scale - 1e-6)
+        kha_count = sum(1 for sc in scores if sc >= 0.65 * max_scale - 1e-6)
+        gioi_count = sum(1 for sc in scores if sc >= 0.8 * max_scale - 1e-6)
+        high_9_count = sum(1 for sc in scores if sc >= 0.9 * max_scale - 1e-6)
+        perfect_count = sum(1 for sc in scores if sc >= max_scale - 1e-6)
+
+        def _branch_stat_obj(br_key: str):
+            br_list = [s for s in sorted_student_sessions if s.selected_branch == br_key]
+            if not br_list:
+                return {"count": 0, "avg_total": 0.0, "avg_part2": 0.0, "highest_score": 0.0, "pass_rate": 0.0}
+            t_sc = [float(x.total_score) for x in br_list]
+            p2_sc = [float(x.part2_score) for x in br_list]
+            p_cnt = sum(1 for sc in t_sc if sc >= 0.5 * max_scale - 1e-6)
+            return {
+                "count": len(br_list),
+                "avg_total": round(sum(t_sc) / len(br_list), 2),
+                "avg_part2": round(sum(p2_sc) / len(br_list), 2),
+                "highest_score": round(max(t_sc), 2),
+                "pass_rate": round((p_cnt / len(br_list)) * 100, 1),
+            }
+
+        diff_labels = {'NB': 'Nhận biết', 'TH': 'Thông hiểu', 'VD': 'Vận dụng', 'VDC': 'Vận dụng cao'}
+        diff_acc = {k: [] for k in ('NB', 'TH', 'VD', 'VDC')}
+        comp_labels = dict(Question.CompetencyCategory.choices)
+        comp_acc = {}
+        q_by_id = {q.id: q for q in questions_qs}
+        for qa in questions_analysis:
+            q_obj = q_by_id.get(qa['question_id'])
+            if not q_obj:
+                continue
+            dl = q_obj.difficulty_level if q_obj.difficulty_level in diff_acc else 'TH'
+            diff_acc[dl].append(qa['facility_index'])
+            cat = qa.get('competency_category') or 'PROG_BASIC'
+            if cat == 'PROG_BASIC' and len(questions_qs) >= 3:
+                cat = infer_competency_category(
+                    content=q_obj.content,
+                    code_snippet=q_obj.code_snippet,
+                    code_language=q_obj.code_language,
+                    branch=q_obj.branch,
+                    options_texts=[o.content for o in q_obj.options.all()],
+                    explanation=q_obj.explanation,
+                )
+            comp_acc.setdefault(cat, []).append(qa['facility_index'])
+
+        thpt_analytics = {
+            "max_scale": max_scale,
+            "step_05": step_05,
+            "step_025": step_025,
+            "fine_distribution_05": fine_05,
+            "fine_distribution_025": fine_025,
+            "median_score": round(statistics.median(scores), 2) if scores else 0.0,
+            "std_dev": round(statistics.stdev(scores), 2) if len(scores) > 1 else 0.0,
+            "mode_range": f"{mode_bin['range']}đ ({mode_bin['count']} bài)" if mode_bin else "—",
+            "failing_threshold": failing_threshold,
+            "failing_count": sum(1 for sc in scores if sc <= failing_threshold + 1e-6),
+            "failing_rate": round((sum(1 for sc in scores if sc <= failing_threshold + 1e-6) / total_submissions) * 100, 1),
+            "failing_students": failing_students,
+            "pass_count": pass_count,
+            "pass_rate": round((pass_count / total_submissions) * 100, 1),
+            "kha_count": kha_count,
+            "kha_rate": round((kha_count / total_submissions) * 100, 1),
+            "gioi_count": gioi_count,
+            "gioi_rate": round((gioi_count / total_submissions) * 100, 1),
+            "high_9_count": high_9_count,
+            "high_9_rate": round((high_9_count / total_submissions) * 100, 1),
+            "perfect_count": perfect_count,
+            "branch_comparison": {
+                "CS": _branch_stat_obj(ExamSession.BranchSelected.CS),
+                "ICT": _branch_stat_obj(ExamSession.BranchSelected.ICT),
+                "BOTH": _branch_stat_obj(ExamSession.BranchSelected.BOTH),
+            },
+            "difficulty_breakdown": [
+                {
+                    "level": lvl,
+                    "label": diff_labels[lvl],
+                    "question_count": len(vals),
+                    "avg_correct_rate": round(sum(vals) / len(vals), 1) if vals else 0.0,
+                }
+                for lvl, vals in diff_acc.items()
+            ],
+            "competency_breakdown": [
+                {
+                    "category": cat,
+                    "label": comp_labels.get(cat, cat),
+                    "question_count": len(vals),
+                    "avg_correct_rate": round(sum(vals) / len(vals), 1) if vals else 0.0,
+                }
+                for cat, vals in sorted(comp_acc.items(), key=lambda kv: (sum(kv[1]) / len(kv[1]) if kv[1] else 0))
+            ],
+        }
+
         return Response({
             "exam_id": exam.id,
             "exam_title": exam.title,
             "exam_type": exam.exam_type,
+            "exam_scope": exam.exam_scope,
+            "can_control": can_control,
+            "results_released": score_released,
+            "result_release_at": exam.result_release_at.isoformat() if exam.result_release_at else None,
+            "award_config": active_award_cfg,
             "include_student_question_details": include_student_question_details,
             "total_submissions": total_submissions,
             "average_score": avg_score,
@@ -2108,10 +2414,14 @@ class ExamAnalyticsView(APIView):
                 "ICT": ict_count,
                 "BOTH": both_count
             },
+            "available_schools": available_schools,
+            "selected_school": selected_school,
             "available_classes": available_classes,
             "selected_class": selected_class,
             "class_student_results": class_student_results,
             "classes_comparison": classes_comparison,
+            "schools_comparison": schools_comparison,
+            "thpt_analytics": thpt_analytics,
             "submission_rate": submission_rate,
             "per_student_scores": per_student_scores,
             "per_question_breakdown": per_question_breakdown
@@ -2119,107 +2429,294 @@ class ExamAnalyticsView(APIView):
 
 
 class RemindStudentsView(APIView):
-    """Send in-app notification to students who haven't taken the exam yet."""
+    """Send in-app notification to students who haven't taken the exam yet (multi-school isolated)."""
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, exam_id):
         from assessment.models import ExamSession
-        from authentication.models import User, ClassRoom
+        from .access_policy import can_teacher_view_exam, get_assigned_students_queryset
 
         exam = get_object_or_404(Exam, id=exam_id)
         if not (request.user.role in [User.Role.ADMIN, User.Role.TEACHER] or request.user.is_superuser):
             return Response({"detail": "Không có quyền."}, status=status.HTTP_403_FORBIDDEN)
-        if not (request.user.is_superuser or request.user.role == User.Role.ADMIN or exam.creator == request.user or exam.shared_teachers.filter(id=request.user.id).exists() or exam.is_shared_with_all_teachers):
+        if not can_teacher_view_exam(request.user, exam):
             return Response({"detail": "Bạn không có quyền truy cập đề thi của giáo viên khác."}, status=status.HTTP_403_FORBIDDEN)
 
-        # Find students who already submitted
         submitted_ids = set(ExamSession.objects.filter(
             exam=exam,
             status__in=['SUBMITTED', 'LOCKED_VIOLATION', 'IN_PROGRESS']
         ).values_list('student_id', flat=True))
 
-        # Find all assigned students
-        not_started_students = []
-        if exam.assigned_classes and exam.assigned_classes.strip():
-            assigned_class_list = [c.strip() for c in exam.assigned_classes.split(',') if c.strip()]
-            if any(c.lower() == 'toàn trường' for c in assigned_class_list):
-                all_students = User.objects.filter(role=User.Role.STUDENT, status=User.Status.ACTIVE)
-            else:
-                from django.db.models import Q
-                q = Q()
-                for c in assigned_class_list:
-                    q |= Q(class_name__iexact=c) | Q(enrolled_classrooms__name__iexact=c)
-                all_students = User.objects.filter(q, role=User.Role.STUDENT, status=User.Status.ACTIVE).distinct()
-            
-            not_started_students = [
-                {
-                    "student_id": s.id,
-                    "full_name": s.full_name or s.username,
-                    "class_name": s.class_name or 'Chưa phân lớp',
-                    "username": s.username
-                }
-                for s in all_students if s.id not in submitted_ids
-            ]
+        all_students = get_assigned_students_queryset(exam)
+        not_started_students = [
+            {
+                "student_id": s.id,
+                "full_name": s.full_name or s.username,
+                "class_name": s.class_name or 'Chưa phân lớp',
+                "school": s.school or '',
+                "username": s.username
+            }
+            for s in all_students if s.id not in submitted_ids
+        ]
 
         return Response({
             "exam_id": exam.id,
             "exam_title": exam.title,
-            "total_assigned": len(not_started_students) + len(submitted_ids),
+            "total_assigned": all_students.count(),
             "total_not_started": len(not_started_students),
             "not_started_students": not_started_students,
             "message": f"Có {len(not_started_students)} học sinh chưa làm bài kiểm tra '{exam.title}'."
         })
 
 
+class ReleaseExamResultsView(APIView):
+    """Công bố hoặc đóng băng điểm số & đáp án cho cả đề thi (chỉ Chủ hội đồng / Người tạo / Admin)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, exam_id):
+        from django.utils import timezone
+        from django.utils.dateparse import parse_datetime
+        from .access_policy import can_teacher_control_exam
+
+        exam = get_object_or_404(Exam, id=exam_id)
+        if not can_teacher_control_exam(request.user, exam):
+            return Response(
+                {"detail": "Chỉ Chủ hội đồng thi / Người tạo đề hoặc Super Admin mới có quyền công bố hoặc đóng băng điểm."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        release = bool(request.data.get('release', True))
+        if release:
+            exam.show_score_after_test = True
+            exam.show_explanation_after_test = True
+            exam.result_release_at = timezone.now()
+            exam.save(update_fields=['show_score_after_test', 'show_explanation_after_test', 'result_release_at', 'updated_at'])
+            msg = f"Đã công bố điểm số và đáp án cho đề '{exam.title}'!"
+        else:
+            rr_raw = request.data.get('result_release_at')
+            parsed_dt = None
+            if rr_raw:
+                parsed_dt = parse_datetime(str(rr_raw)) if isinstance(rr_raw, str) else rr_raw
+            exam.show_score_after_test = False
+            exam.show_explanation_after_test = False
+            exam.result_release_at = parsed_dt
+            exam.save(update_fields=['show_score_after_test', 'show_explanation_after_test', 'result_release_at', 'updated_at'])
+            msg = f"Đã đóng băng điểm số cho đề '{exam.title}'."
+
+        score_ok, explain_ok = exam.are_results_released()
+        return Response({
+            "success": True,
+            "message": msg,
+            "results_released": score_ok,
+            "explanation_released": explain_ok,
+            "result_release_at": exam.result_release_at.isoformat() if exam.result_release_at else None,
+        })
+
+
+class ExamAwardConfigView(APIView):
+    """Lưu cấu hình tỷ lệ % xét giải HSG (Nhất / Nhì / Ba / Khuyến khích / Điểm sàn) cho đề thi."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def patch(self, request, exam_id):
+        from .access_policy import can_teacher_control_exam
+        from .hsg_report import normalize_award_config
+
+        exam = get_object_or_404(Exam, id=exam_id)
+        if not can_teacher_control_exam(request.user, exam):
+            return Response(
+                {"detail": "Chỉ Chủ hội đồng thi / Người tạo đề hoặc Super Admin mới có quyền lưu cấu hình tỷ lệ xét giải."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        cfg = normalize_award_config(request.data)
+        exam.award_config = cfg
+        exam.save(update_fields=['award_config', 'updated_at'])
+        return Response({
+            "success": True,
+            "award_config": cfg,
+            "message": "Đã lưu cấu hình tỷ lệ % xét giải cho đề thi!"
+        })
+
+
 class ExportExamExcelView(APIView):
-    """Export exam results as Excel file."""
+    """
+    Export Center Excel (.xlsx):
+    - mode=absent_only: Xuất danh sách vắng thi / chưa làm theo trường & lớp
+    - mode=full (default): Xuất Gói Excel 3 Sheet chuẩn Liên trường & Bộ GD&ĐT
+      1. Bang diem Tong hop (có Trường, Tỉnh/TP, Lớp, SBD, Hạng cụm, Hạng trường, Giải / Xếp loại)
+      2. Thong ke Truong & Lop
+      3. Phan tich Cau hoi
+    """
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, exam_id):
         import openpyxl
+        import statistics
         from io import BytesIO
         from django.http import HttpResponse
-        from assessment.models import ExamSession
+        from assessment.models import ExamSession, StudentAnswer
         from authentication.models import User
+        from .access_policy import can_teacher_view_exam, get_assigned_students_queryset, normalize_school_key
+        from .hsg_report import resolve_award_config, compute_hsg_awards
+        from assessment.matrix_engine import ScoringMatrixEngine
 
-        exam = get_object_or_404(Exam, id=exam_id)
+        exam = get_object_or_404(Exam.objects.select_related('creator'), id=exam_id)
         if not (request.user.role in [User.Role.ADMIN, User.Role.TEACHER] or request.user.is_superuser):
             return Response({"detail": "Không có quyền."}, status=status.HTTP_403_FORBIDDEN)
-        if not (request.user.is_superuser or request.user.role == User.Role.ADMIN or exam.creator == request.user or exam.shared_teachers.filter(id=request.user.id).exists() or exam.is_shared_with_all_teachers):
+        if not can_teacher_view_exam(request.user, exam):
             return Response({"detail": "Bạn không có quyền truy cập đề thi của giáo viên khác."}, status=status.HTTP_403_FORBIDDEN)
 
-        from assessment.matrix_engine import ScoringMatrixEngine
+        mode = (request.query_params.get('mode') or 'full').strip().lower()
+        selected_school = (request.query_params.get('school') or 'ALL').strip()
+        selected_class = (request.query_params.get('class_name') or 'ALL').strip()
+        school_key = normalize_school_key(selected_school) if selected_school and selected_school != 'ALL' else ''
+
+        header_font = openpyxl.styles.Font(name='Times New Roman', size=10, bold=True, color='FFFFFF')
+        header_fill = openpyxl.styles.PatternFill('solid', fgColor='1E3A8A')
+        title_font = openpyxl.styles.Font(name='Times New Roman', size=13, bold=True, color='1E3A8A')
+        thin = openpyxl.styles.Side(style='thin', color='CBD5E1')
+        border = openpyxl.styles.Border(left=thin, right=thin, top=thin, bottom=thin)
+        center = openpyxl.styles.Alignment(horizontal='center', vertical='center', wrap_text=True)
+        left = openpyxl.styles.Alignment(horizontal='left', vertical='center', wrap_text=True)
+
+        # ---- MODE: ABSENT / NOT STARTED ONLY ----
+        if mode == 'absent_only':
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = 'DS Vang thi - Chua lam'
+            ws.merge_cells('A1:G1')
+            ws['A1'] = f"DANH SÁCH THÍ SINH CHƯA NỘP / VẮNG THI - {exam.title.upper()}"
+            ws['A1'].font = title_font
+            headers_abs = ['STT', 'SBD / Mã HS', 'Họ và tên', 'Trường THPT', 'Lớp / Đội tuyển', 'Tài khoản', 'Trạng thái']
+            for col_i, h in enumerate(headers_abs, 1):
+                c = ws.cell(row=3, column=col_i, value=h)
+                c.font = header_font; c.fill = header_fill; c.alignment = center; c.border = border
+
+            done_ids = set(ExamSession.objects.filter(
+                exam=exam, status__in=['SUBMITTED', 'LOCKED_VIOLATION']
+            ).values_list('student_id', flat=True))
+            in_prog_ids = set(ExamSession.objects.filter(
+                exam=exam, status='IN_PROGRESS'
+            ).values_list('student_id', flat=True))
+
+            assigned_qs = get_assigned_students_queryset(exam).prefetch_related('enrolled_classrooms')
+            row_idx = 4
+            stt = 0
+            for stu in assigned_qs.order_by('school', 'class_name', 'full_name'):
+                if stu.id in done_ids:
+                    continue
+                if school_key and normalize_school_key(stu.school or 'THPT Quất Lâm') != school_key:
+                    continue
+                enr = stu.enrolled_classrooms.first()
+                cls_disp = stu.class_name or (enr.name if enr else 'Chưa phân lớp')
+                if selected_class != 'ALL' and cls_disp.lower() != selected_class.lower():
+                    continue
+                stt += 1
+                st_label = 'Đang làm bài (chưa nộp)' if stu.id in in_prog_ids else 'Chưa bắt đầu (Vắng)'
+                vals = [stt, stu.student_id or '', stu.full_name or stu.username, stu.school or 'THPT Quất Lâm', cls_disp, stu.username, st_label]
+                for col_i, v in enumerate(vals, 1):
+                    c = ws.cell(row=row_idx, column=col_i, value=v)
+                    c.border = border
+                    c.alignment = left if col_i in (3, 4) else center
+                row_idx += 1
+
+            for col_i, w in {1: 7, 2: 15, 3: 26, 4: 28, 5: 18, 6: 18, 7: 24}.items():
+                ws.column_dimensions[openpyxl.utils.get_column_letter(col_i)].width = w
+            buffer = BytesIO()
+            wb.save(buffer)
+            buffer.seek(0)
+            resp = HttpResponse(buffer.getvalue(), content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+            resp['Content-Disposition'] = f'attachment; filename="ds_vang_thi_{exam.id}.xlsx"'
+            return resp
+
+        # ---- MODE: FULL 3-SHEET PACKAGE ----
         exam_questions = list(exam.questions.prefetch_related('options').all())
-        sessions = ExamSession.objects.filter(
-            exam=exam,
-            status__in=['SUBMITTED', 'LOCKED_VIOLATION']
-        ).select_related('student', 'exam').defer(
-            'draft_answers',
-            'competency_scores',
-            'student__password',
-            'student__two_factor_secret',
-            'exam__description',
-            'exam__part2_matrix_rules',
-        ).prefetch_related(
-            'student__enrolled_classrooms',
-            'answers__question__options',
-        ).order_by('-total_score')
+        all_sessions = list(
+            ExamSession.objects.filter(
+                exam=exam,
+                status__in=['SUBMITTED', 'LOCKED_VIOLATION']
+            ).select_related('student', 'exam').defer(
+                'draft_answers', 'competency_scores', 'student__password', 'student__two_factor_secret',
+                'exam__description', 'exam__part2_matrix_rules',
+            ).prefetch_related(
+                'student__enrolled_classrooms', 'answers__question__options'
+            ).order_by('-total_score', 'submit_time')
+        )
+
+        # Compute full cohort ranks & configurable awards
+        best_map = {}
+        for s in all_sessions:
+            prev = best_map.get(s.student_id)
+            if prev is None or float(s.total_score) > float(prev.total_score):
+                best_map[s.student_id] = s
+        best_sorted = sorted(best_map.values(), key=lambda s: (-float(s.total_score), (s.student.full_name or s.student.username).lower()))
+
+        rank_overall_map = {}
+        lsc, lrk = None, 0
+        for idx, s in enumerate(best_sorted, start=1):
+            sc = float(s.total_score)
+            if lsc is None or abs(sc - lsc) > 1e-6:
+                lrk, lsc = idx, sc
+            rank_overall_map[s.student_id] = lrk
+
+        rank_school_map = {}
+        by_school = {}
+        for s in best_sorted:
+            sk = normalize_school_key(s.student.school or 'THPT Quất Lâm')
+            by_school.setdefault(sk, []).append(s)
+        for sk, grp in by_school.items():
+            lsc, lrk = None, 0
+            for idx, s in enumerate(grp, start=1):
+                sc = float(s.total_score)
+                if lsc is None or abs(sc - lsc) > 1e-6:
+                    lrk, lsc = idx, sc
+                rank_school_map[s.student_id] = lrk
+
+        award_cfg = resolve_award_config(exam, request.query_params)
+        award_rows = [
+            {
+                'student_id': s.student_id,
+                'student_name': s.student.full_name or s.student.username,
+                'school_name': (s.student.school or 'THPT Quất Lâm').strip(),
+                'total_score': round(float(s.total_score), 2),
+            }
+            for s in best_sorted
+        ]
+        award_meta = compute_hsg_awards(award_rows, award_cfg)
+        award_map = {r['student_id']: r['award_label'] for r in award_rows}
+
+        sessions = []
+        for s in all_sessions:
+            if school_key and normalize_school_key(s.student.school or 'THPT Quất Lâm') != school_key:
+                continue
+            if selected_class != 'ALL':
+                enr = s.student.enrolled_classrooms.first()
+                cls_val = (s.student.class_name or (enr.name if enr else '')).strip().lower()
+                if cls_val != selected_class.lower():
+                    continue
+            sessions.append(s)
 
         wb = openpyxl.Workbook()
         ws = wb.active
-        ws.title = 'Bảng điểm'
+        ws.title = '1. Bang diem Tong hop'
 
-        # Header row
         headers = [
-            'STT', 'Họ và tên', 'Lớp', 'Mã HS',
+            'STT', 'SBD / Mã HS', 'Họ và tên', 'Trường THPT', 'Tỉnh / TP', 'Lớp',
             'Điểm P1', 'Số câu đúng P1',
             'Điểm P2 Chung', 'Điểm P2 CS', 'Điểm P2 ICT',
-            'Nhánh tính điểm', 'Điểm P2', 'Tổng điểm', 'Kết luận tính điểm',
-            'Xếp loại', 'Bắt đầu làm', 'Thời gian nộp', 'Thời lượng làm bài', 'Hình thức nộp', 'Vi phạm'
+            'Nhánh tính điểm', 'Điểm P2', 'Tổng điểm', 'Hạng cụm', 'Hạng trường',
+            'Giải thưởng HSG', 'Xếp loại', 'Kết luận tính điểm',
+            'Bắt đầu làm', 'Thời gian nộp', 'Thời lượng làm bài', 'Hình thức nộp', 'Vi phạm'
         ]
+        ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers))
+        ws.cell(row=1, column=1, value=f"BẢNG ĐIỂM TỔNG HỢP - {exam.title.upper()}").font = title_font
         for col, header in enumerate(headers, 1):
-            cell = ws.cell(row=1, column=col, value=header)
-            cell.font = openpyxl.styles.Font(bold=True)
+            cell = ws.cell(row=3, column=col, value=header)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = center
+            cell.border = border
+        ws.row_dimensions[3].height = 28
 
         max_scale = float(exam.part1_total_points + exam.part2_total_points) or 20.0
 
@@ -2248,21 +2745,21 @@ class ExportExamExcelView(APIView):
 
             enrolled_first = s.student.enrolled_classrooms.first()
             cls_display = s.student.class_name or (enrolled_first.name if enrolled_first else '')
-
             bd = ScoringMatrixEngine.compute_session_breakdown(s, exam_questions=exam_questions)
             p1_d = bd['part1']
             cm_d = bd['part2_common']
             eff_br = bd['conclusion']['effective_branch']
             eff_br_label = 'CS' if eff_br == 'CS' else ('ICT' if eff_br == 'ICT' else 'Chỉ Phần Chung')
-
             _, sub_label = s.get_resolved_submission_type()
             dur_str = ExamSession.format_duration_vn(s.get_duration_spent_seconds())
 
-            ws.append([
+            row_vals = [
                 idx,
-                s.student.full_name or s.student.username,
-                cls_display,
                 s.student.student_id or s.student.username,
+                s.student.full_name or s.student.username,
+                s.student.school or 'THPT Quất Lâm',
+                s.student.province or '',
+                cls_display,
                 float(s.part1_score),
                 f"{p1_d['correct_questions']}/{p1_d['total_questions']}",
                 f"{cm_d['score']:.2f} ({cm_d['full_correct_questions']}/{cm_d['total_questions']} câu, {cm_d['correct_subitems']}/{cm_d['total_subitems']} ý)" if cm_d['total_questions'] > 0 else '—',
@@ -2271,22 +2768,75 @@ class ExportExamExcelView(APIView):
                 eff_br_label,
                 float(s.part2_score),
                 float(s.total_score),
-                bd['conclusion']['formula_text'],
+                rank_overall_map.get(s.student_id, idx),
+                rank_school_map.get(s.student_id, idx),
+                award_map.get(s.student_id, '—'),
                 grade,
+                bd['conclusion']['formula_text'],
                 s.start_time.strftime('%H:%M:%S %d/%m/%Y') if s.start_time else '-',
                 s.submit_time.strftime('%H:%M:%S %d/%m/%Y') if s.submit_time else '-',
                 dur_str,
                 sub_label or '-',
                 s.violation_count
-            ])
+            ]
+            r_num = 3 + idx
+            for col_i, val in enumerate(row_vals, 1):
+                c = ws.cell(row=r_num, column=col_i, value=val)
+                c.border = border
+                c.alignment = left if col_i in (3, 4, 5, 19) else center
+                if col_i in (7, 13, 14):
+                    c.number_format = '0.00'
 
-        # Auto-fit column widths
         for col in ws.columns:
             max_length = 0
             for cell in col:
                 if cell.value:
                     max_length = max(max_length, len(str(cell.value)))
-            ws.column_dimensions[col[0].column_letter].width = min(max_length + 3, 40)
+            ws.column_dimensions[openpyxl.utils.get_column_letter(col[0].column)].width = min(max(max_length + 3, 10), 40)
+
+        # ---- SHEET 2: THỐNG KÊ TRƯỜNG & LỚP ----
+        ws2 = wb.create_sheet('2. Thong ke Truong & Lop')
+        ws2.merge_cells('A1:J1')
+        ws2['A1'] = 'BẢNG ĐỐI SÁNH CHẤT LƯỢNG VÀ CƠ CẤU GIẢI THEO TRƯỜNG'
+        ws2['A1'].font = title_font
+        h_sc = ['Hạng đoàn', 'Trường THPT', 'Số TS', 'Điểm TB', 'Cao nhất', 'Nhất', 'Nhì', 'Ba', 'KK', 'Tổng giải (%)']
+        for ci, h in enumerate(h_sc, 1):
+            c = ws2.cell(row=3, column=ci, value=h)
+            c.font = header_font; c.fill = header_fill; c.alignment = center; c.border = border
+        for idx_s, row in enumerate(award_meta['school_medal_tally'], 1):
+            vals = [idx_s, row['school_name'], row['student_count'], row['avg_score'], row['highest_score'],
+                    row['first_count'], row['second_count'], row['third_count'], row['honorable_count'],
+                    f"{row['total_awards']} ({row['award_rate']}%)"]
+            for ci, v in enumerate(vals, 1):
+                c = ws2.cell(row=3 + idx_s, column=ci, value=v)
+                c.border = border
+                c.alignment = left if ci == 2 else center
+        for col_i, w in {1: 11, 2: 34, 3: 10, 4: 12, 5: 12, 6: 9, 7: 9, 8: 9, 9: 9, 10: 16}.items():
+            ws2.column_dimensions[openpyxl.utils.get_column_letter(col_i)].width = w
+
+        # ---- SHEET 3: PHÂN TÍCH CÂU HỎI ----
+        ws3 = wb.create_sheet('3. Phan tich Cau hoi')
+        ws3.merge_cells('A1:G1')
+        ws3['A1'] = 'PHÂN TÍCH ĐỘ KHÓ & ĐỘ PHÂN HÓA CÂU HỎI'
+        ws3['A1'].font = title_font
+        h_q = ['Câu', 'Phần', 'Nhánh', 'Mức độ', 'Nội dung tóm tắt', 'Số lượt trả lời', 'Tỷ lệ đúng (%)']
+        for ci, h in enumerate(h_q, 1):
+            c = ws3.cell(row=3, column=ci, value=h)
+            c.font = header_font; c.fill = header_fill; c.alignment = center; c.border = border
+        for idx_q, q in enumerate(sorted(exam_questions, key=lambda x: (0 if x.part_type == 'PART_I' else 1, x.order_index, x.id)), 1):
+            ans_qs = StudentAnswer.objects.filter(session__in=sessions, question=q)
+            cnt = ans_qs.count()
+            if q.part_type == 'PART_I':
+                rate = round((ans_qs.filter(is_correct=True).count() / cnt) * 100, 1) if cnt else 0.0
+            else:
+                rate = round((sum(a.correct_subitems_count for a in ans_qs) / (cnt * 4)) * 100, 1) if cnt else 0.0
+            vals = [q.order_index, q.part_type, q.branch, q.difficulty_level, (q.content or '')[:100], cnt, rate]
+            for ci, v in enumerate(vals, 1):
+                c = ws3.cell(row=3 + idx_q, column=ci, value=v)
+                c.border = border
+                c.alignment = left if ci == 5 else center
+        for col_i, w in {1: 8, 2: 11, 3: 10, 4: 10, 5: 50, 6: 16, 7: 15}.items():
+            ws3.column_dimensions[openpyxl.utils.get_column_letter(col_i)].width = w
 
         buffer = BytesIO()
         wb.save(buffer)
@@ -2296,49 +2846,69 @@ class ExportExamExcelView(APIView):
             buffer.getvalue(),
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
         )
-        response['Content-Disposition'] = f'attachment; filename="bang_diem_{exam.id}.xlsx"'
+        suffix = f"_{selected_school.replace(' ', '_')}" if selected_school != 'ALL' else ''
+        response['Content-Disposition'] = f'attachment; filename="bang_diem_{exam.id}{suffix}.xlsx"'
         return response
 
 
 class HsgExamReportView(APIView):
     """
-    Báo cáo thống kê chuyên sâu dành riêng cho đối tượng Đội tuyển HSG:
-    5 bảng chuẩn hóa (Xếp hạng, Mô tả Mean/Median/SD, Điểm từng câu P.II,
-    Chi tiết P.I, Chi tiết từng ý P.II) + Phân tích lỗ hổng kiến thức theo chuyên đề.
+    Báo cáo thống kê chuyên sâu dành riêng cho đối tượng Đội tuyển HSG
+    (hỗ trợ lọc theo Trường/Lớp & tùy chỉnh tỷ lệ % xét giải từng loại).
     """
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, exam_id):
-        from .hsg_report import build_hsg_report_data
+        from .hsg_report import build_hsg_report_data, resolve_award_config
+        from .access_policy import can_teacher_view_exam
 
-        exam = get_object_or_404(Exam, id=exam_id)
+        exam = get_object_or_404(Exam.objects.select_related('creator'), id=exam_id)
         if not (request.user.role in [User.Role.ADMIN, User.Role.TEACHER] or request.user.is_superuser):
             return Response({"detail": "Không có quyền truy cập báo cáo HSG."}, status=status.HTTP_403_FORBIDDEN)
-        if not (request.user.is_superuser or request.user.role == User.Role.ADMIN or exam.creator == request.user or exam.shared_teachers.filter(id=request.user.id).exists() or exam.is_shared_with_all_teachers):
+        if not can_teacher_view_exam(request.user, exam):
             return Response({"detail": "Bạn không có quyền truy cập đề thi của giáo viên khác."}, status=status.HTTP_403_FORBIDDEN)
 
         requested_class = request.query_params.get('class_name', 'ALL').strip() or 'ALL'
-        report_data = build_hsg_report_data(exam, requested_class=requested_class)
+        requested_school = request.query_params.get('school', 'ALL').strip() or 'ALL'
+        award_scope = request.query_params.get('award_scope', 'ALL').strip().upper() or 'ALL'
+        award_cfg = resolve_award_config(exam, request.query_params)
+        report_data = build_hsg_report_data(
+            exam,
+            requested_class=requested_class,
+            requested_school=requested_school,
+            award_config_override=award_cfg,
+            award_scope=award_scope,
+        )
         return Response(report_data)
 
 
 class ExportHsgExcelView(APIView):
-    """Xuất Báo cáo Thống kê Đội tuyển HSG ra file Excel (.xlsx) 4 sheet."""
+    """Xuất Báo cáo Thống kê Đội tuyển HSG ra file Excel (.xlsx) 5 sheet (gồm Xét giải tùy chỉnh %)."""
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, exam_id):
         from urllib.parse import quote
         from django.http import HttpResponse
-        from .hsg_report import build_hsg_report_data, generate_hsg_excel
+        from .hsg_report import build_hsg_report_data, generate_hsg_excel, resolve_award_config
+        from .access_policy import can_teacher_view_exam
 
-        exam = get_object_or_404(Exam, id=exam_id)
+        exam = get_object_or_404(Exam.objects.select_related('creator'), id=exam_id)
         if not (request.user.role in [User.Role.ADMIN, User.Role.TEACHER] or request.user.is_superuser):
             return Response({"detail": "Không có quyền xuất báo cáo HSG."}, status=status.HTTP_403_FORBIDDEN)
-        if not (request.user.is_superuser or request.user.role == User.Role.ADMIN or exam.creator == request.user or exam.shared_teachers.filter(id=request.user.id).exists() or exam.is_shared_with_all_teachers):
+        if not can_teacher_view_exam(request.user, exam):
             return Response({"detail": "Bạn không có quyền truy cập đề thi của giáo viên khác."}, status=status.HTTP_403_FORBIDDEN)
 
         requested_class = request.query_params.get('class_name', 'ALL').strip() or 'ALL'
-        report_data = build_hsg_report_data(exam, requested_class=requested_class)
+        requested_school = request.query_params.get('school', 'ALL').strip() or 'ALL'
+        award_scope = request.query_params.get('award_scope', 'ALL').strip().upper() or 'ALL'
+        award_cfg = resolve_award_config(exam, request.query_params)
+        report_data = build_hsg_report_data(
+            exam,
+            requested_class=requested_class,
+            requested_school=requested_school,
+            award_config_override=award_cfg,
+            award_scope=award_scope,
+        )
         buffer = generate_hsg_excel(report_data)
 
         encoded_name = quote(f"Bao_cao_HSG_{exam.title or exam.id}.xlsx")
@@ -2456,40 +3026,66 @@ class ExamSittingViewSet(viewsets.ModelViewSet):
     permission_classes = [IsTeacherOrAdmin]
 
     def get_queryset(self):
+        from .access_policy import normalize_school_key
         user = self.request.user
         exams_prefetch = models.Prefetch(
             'exams',
             queryset=Exam.objects.annotate(
                 _q_total=models.Count('questions', distinct=True)
-            ).only('id', 'title', 'duration_minutes'),
+            ).only('id', 'title', 'duration_minutes', 'exam_type', 'total_points'),
         )
         qs = ExamSitting.objects.select_related('creator').prefetch_related(exams_prefetch).annotate(
             _total_students=models.Count('assignments', distinct=True)
         )
         if user.is_superuser or user.role == User.Role.ADMIN:
             return qs
-        return qs.filter(models.Q(creator=user) | models.Q(creator__isnull=True))
+        user_sk = normalize_school_key(user.school or 'THPT Quất Lâm')
+        inter_ids = [
+            sid for sid, ps in ExamSitting.objects.filter(
+                sitting_scope=Exam.ExamScope.INTER_SCHOOL
+            ).values_list('id', 'participating_schools')
+            if not ps or any(normalize_school_key(s) == user_sk for s in ps)
+        ]
+        return qs.filter(
+            models.Q(creator=user)
+            | models.Q(creator__isnull=True)
+            | models.Q(participating_teachers=user)
+            | models.Q(id__in=inter_ids)
+        ).distinct()
 
     def perform_create(self, serializer):
         serializer.save(creator=self.request.user)
 
     def perform_update(self, serializer):
+        from .access_policy import can_teacher_control_sitting
+        sitting_obj = self.get_object()
+        if not can_teacher_control_sitting(self.request.user, sitting_obj):
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("Bạn chỉ có quyền chỉnh sửa Ca thi do chính mình tạo ra.")
         sitting = serializer.save()
         if sitting.is_active:
             for exam in sitting.exams.all():
                 exam.allow_run_code = sitting.allow_run_code
                 exam.show_score_after_test = sitting.show_score_after_test
                 exam.show_explanation_after_test = sitting.show_explanation_after_test
-                exam.save(update_fields=['allow_run_code', 'show_score_after_test', 'show_explanation_after_test', 'updated_at'])
+                exam.result_release_at = sitting.result_release_at
+                exam.save(update_fields=['allow_run_code', 'show_score_after_test', 'show_explanation_after_test', 'result_release_at', 'updated_at'])
 
     def perform_destroy(self, instance):
+        from .access_policy import can_teacher_control_sitting
+        if not can_teacher_control_sitting(self.request.user, instance):
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("Bạn chỉ có quyền xóa Ca thi do chính mình tạo ra.")
         instance.is_active = False
         instance.delete()
 
     @action(detail=True, methods=['post'])
     def activate(self, request, pk=None):
         """Kích hoạt Ca thi → đánh dấu is_active=True, các đề gắn kèm cũng is_assigned=True"""
+        from .access_policy import can_teacher_control_sitting
         sitting = self.get_object()
+        if not can_teacher_control_sitting(request.user, sitting):
+            return Response({"detail": "Bạn không có quyền kích hoạt Ca thi này."}, status=status.HTTP_403_FORBIDDEN)
 
         if sitting.exams.count() == 0:
             return Response({
@@ -2516,6 +3112,7 @@ class ExamSittingViewSet(viewsets.ModelViewSet):
             exam.allow_run_code = sitting.allow_run_code
             exam.show_score_after_test = sitting.show_score_after_test
             exam.show_explanation_after_test = sitting.show_explanation_after_test
+            exam.result_release_at = sitting.result_release_at
             exam.save()
 
         return Response({
@@ -2528,7 +3125,10 @@ class ExamSittingViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'])
     def deactivate(self, request, pk=None):
         """Thu hồi Ca thi → is_active=False"""
+        from .access_policy import can_teacher_control_sitting
         sitting = self.get_object()
+        if not can_teacher_control_sitting(request.user, sitting):
+            return Response({"detail": "Bạn không có quyền thu hồi Ca thi này."}, status=status.HTTP_403_FORBIDDEN)
         sitting.is_active = False
         sitting.save(update_fields=['is_active', 'updated_at'])
         return Response({
@@ -2537,48 +3137,155 @@ class ExamSittingViewSet(viewsets.ModelViewSet):
             "data": ExamSittingSerializer(sitting, context={'request': request}).data
         })
 
-    @action(detail=True, methods=['get'])
-    def results(self, request, pk=None):
-        """Bảng kết quả tổng hợp tất cả học sinh trong Ca thi"""
-        from assessment.models import ExamSession
+    @action(detail=True, methods=['post'], url_path='release-results')
+    def release_results(self, request, pk=None):
+        """Bật/tắt hoặc hẹn giờ công bố điểm cho toàn bộ Ca thi tập trung."""
+        from .access_policy import can_teacher_control_sitting
+        from django.utils.dateparse import parse_datetime
         sitting = self.get_object()
+        if not can_teacher_control_sitting(request.user, sitting):
+            return Response({"detail": "Chỉ giáo viên tạo ca thi hoặc Quản trị viên mới có quyền công bố điểm."}, status=status.HTTP_403_FORBIDDEN)
 
-        # Lấy tất cả assignment trong ca thi
-        assignments = SittingAssignment.objects.filter(
-            sitting=sitting
-        ).select_related('student', 'exam')
+        release = bool(request.data.get('release', True))
+        raw_release_at = request.data.get('result_release_at')
+        if raw_release_at:
+            dt = parse_datetime(str(raw_release_at))
+            sitting.result_release_at = dt
+        else:
+            sitting.result_release_at = None
+            sitting.show_score_after_test = release
+            sitting.show_explanation_after_test = release
+        sitting.save(update_fields=['show_score_after_test', 'show_explanation_after_test', 'result_release_at', 'updated_at'])
+        for exam in sitting.exams.all():
+            exam.show_score_after_test = sitting.show_score_after_test
+            exam.show_explanation_after_test = sitting.show_explanation_after_test
+            exam.result_release_at = sitting.result_release_at
+            exam.save(update_fields=['show_score_after_test', 'show_explanation_after_test', 'result_release_at', 'updated_at'])
 
-        results = []
+        s_ok, _ = sitting.are_results_released()
+        return Response({
+            "success": True,
+            "results_released": s_ok,
+            "result_release_at": sitting.result_release_at.isoformat() if sitting.result_release_at else None,
+            "message": "Đã công bố điểm toàn ca thi!" if s_ok else "Đã tạm khóa hiển thị điểm toàn ca thi!",
+        })
+
+    def _build_sitting_results_payload(self, sitting, query_params, request_user):
+        from django.utils import timezone
+        from assessment.models import ExamSession
+        from assessment.views import _build_exam_question_meta, _compute_session_progress
+        from .access_policy import can_teacher_control_sitting, normalize_school_key
+        from .hsg_report import resolve_award_config, compute_hsg_awards
+
+        now = timezone.now()
+        can_control = can_teacher_control_sitting(request_user, sitting)
+
+        assignments = list(
+            SittingAssignment.objects.filter(sitting=sitting).select_related('student', 'exam')
+        )
+        exam_ids = list({a.exam_id for a in assignments} | set(sitting.exams.values_list('id', flat=True)))
+        exam_meta_map = _build_exam_question_meta(exam_ids)
+
+        first_exam = sitting.exams.first()
+        active_award_cfg = resolve_award_config(first_exam, query_params) if first_exam else resolve_award_config(object(), query_params)
+
+        school_set = set()
+        class_set = set()
+        all_results = []
+        exams_breakdown_map = {}
+
+        for e in sitting.exams.all():
+            exams_breakdown_map[e.id] = {
+                'exam_id': e.id,
+                'exam_title': e.title,
+                'total_assigned': 0,
+                'submitted': 0,
+                'in_progress': 0,
+                'locked': 0,
+                'scores': [],
+            }
+
         for assignment in assignments:
-            # Tìm session mới nhất (SUBMITTED hoặc LOCKED_VIOLATION)
-            session = ExamSession.objects.filter(
-                student=assignment.student,
-                exam=assignment.exam,
-                status__in=[ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]
-            ).order_by('-submit_time').first()
+            stu = assignment.student
+            ex = assignment.exam
+            stu_school = (stu.school or 'THPT Quất Lâm').strip()
+            stu_class = (stu.class_name or 'Chưa phân lớp').strip()
+            school_set.add(stu_school)
+            if stu_class:
+                class_set.add(stu_class)
 
-            # Nếu chưa nộp, tìm session IN_PROGRESS
+            eb = exams_breakdown_map.setdefault(ex.id, {
+                'exam_id': ex.id,
+                'exam_title': ex.title,
+                'total_assigned': 0,
+                'submitted': 0,
+                'in_progress': 0,
+                'locked': 0,
+                'scores': [],
+            })
+            eb['total_assigned'] += 1
+
+            session = ExamSession.objects.filter(
+                student=stu,
+                exam=ex,
+                status__in=[ExamSession.Status.SUBMITTED, ExamSession.Status.LOCKED_VIOLATION]
+            ).order_by('-submit_time', '-id').first()
+
             in_progress = None
             if not session:
                 in_progress = ExamSession.objects.filter(
-                    student=assignment.student,
-                    exam=assignment.exam,
+                    student=stu,
+                    exam=ex,
                     status=ExamSession.Status.IN_PROGRESS
-                ).first()
+                ).order_by('-id').first()
 
             active_s = session or in_progress
             sub_code, sub_label = active_s.get_resolved_submission_type() if active_s else ('', '')
-            dur_sec = active_s.get_duration_spent_seconds() if active_s else None
+            dur_sec = active_s.get_duration_spent_seconds(now=now) if active_s else None
 
-            results.append({
-                'student_id': assignment.student.id,
-                'student_name': assignment.student.full_name,
-                'student_class': assignment.student.class_name or '',
-                'student_id_code': assignment.student.student_id or '',
-                'exam_id': assignment.exam.id,
-                'exam_title': assignment.exam.title,
+            answered_total = 0
+            total_q = 0
+            progress_pct = 0.0
+            remaining_sec = None
+            if active_s:
+                em = exam_meta_map.get(ex.id)
+                if em:
+                    answered_total, total_q, progress_pct = _compute_session_progress(active_s, em)
+                allowed_min = (ex.duration_minutes or 50) + (active_s.extra_time_minutes or 0)
+                if active_s.status == ExamSession.Status.IN_PROGRESS and not active_s.is_locked:
+                    remaining_sec = (allowed_min * 60) - (dur_sec or 0)
+
+            st_status = active_s.status if active_s else 'NOT_STARTED'
+            if session:
+                if session.status == ExamSession.Status.LOCKED_VIOLATION or session.is_locked:
+                    eb['locked'] += 1
+                else:
+                    eb['submitted'] += 1
+                eb['scores'].append(float(session.total_score))
+            elif in_progress:
+                if in_progress.is_locked:
+                    eb['locked'] += 1
+                else:
+                    eb['in_progress'] += 1
+
+            all_results.append({
+                'student_id': stu.id,
+                'student_name': stu.full_name or stu.username,
+                'student_school': stu_school,
+                'student_class': stu_class,
+                'student_id_code': stu.student_id or '',
+                'exam_id': ex.id,
+                'exam_title': ex.title,
                 'session_id': active_s.id if active_s else None,
-                'status': active_s.status if active_s else 'NOT_STARTED',
+                'selected_branch': active_s.selected_branch if active_s else 'NONE',
+                'status': st_status,
+                'is_locked': bool(active_s.is_locked) if active_s else False,
+                'lock_reason': (active_s.lock_reason or '') if active_s else '',
+                'extra_time_minutes': int(active_s.extra_time_minutes or 0) if active_s else 0,
+                'remaining_seconds': remaining_sec,
+                'answered_count': answered_total,
+                'total_questions': total_q,
+                'progress_percentage': progress_pct,
                 'total_score': float(session.total_score) if session else None,
                 'part1_score': float(session.part1_score) if session else None,
                 'part2_score': float(session.part2_score) if session else None,
@@ -2589,52 +3296,252 @@ class ExamSittingViewSet(viewsets.ModelViewSet):
                 'submission_type': sub_code,
                 'submission_type_display': sub_label,
                 'violation_count': active_s.violation_count if active_s else 0,
+                'rank_overall': None,
+                'rank_in_school': None,
+                'award_code': 'NONE',
+                'award_label': '—',
             })
 
-        # Sắp xếp theo lớp → điểm giảm dần
-        results.sort(key=lambda r: (r['student_class'], -(r['total_score'] or 0)))
+        # Compute full-cohort overall rank, in-school rank & awards across ALL exams in the sitting
+        completed_rows = [r for r in all_results if r['total_score'] is not None]
+        completed_rows.sort(key=lambda r: (-float(r['total_score']), r['student_name'].lower()))
+        last_sc = None
+        last_rk = 0
+        for idx, r in enumerate(completed_rows, start=1):
+            sc = float(r['total_score'])
+            if last_sc is None or abs(sc - last_sc) > 1e-6:
+                last_sc = sc
+                last_rk = idx
+            r['rank_overall'] = last_rk
 
-        # Thống kê tổng quan
-        submitted_results = [r for r in results if r['status'] == 'SUBMITTED']
-        scores = [r['total_score'] for r in submitted_results if r['total_score'] is not None]
+        by_school = {}
+        for r in completed_rows:
+            sk = normalize_school_key(r['student_school']) or 'chua ro truong'
+            by_school.setdefault(sk, []).append(r)
+        for _sk, grp in by_school.items():
+            lsc = None
+            lrk = 0
+            for idx, r in enumerate(grp, start=1):
+                sc = float(r['total_score'])
+                if lsc is None or abs(sc - lsc) > 1e-6:
+                    lsc = sc
+                    lrk = idx
+                r['rank_in_school'] = lrk
 
+        award_meta = compute_hsg_awards(completed_rows, active_award_cfg)
+
+        # Apply optional filters
+        req_school = (query_params.get('school') or 'ALL').strip()
+        req_class = (query_params.get('class_name') or 'ALL').strip()
+        req_exam_id = (query_params.get('exam_id') or '').strip()
+        req_school_key = normalize_school_key(req_school) if req_school and req_school != 'ALL' else ''
+
+        results = []
+        for r in all_results:
+            if req_school_key and normalize_school_key(r['student_school']) != req_school_key:
+                continue
+            if req_class and req_class != 'ALL' and r['student_class'].lower() != req_class.lower():
+                continue
+            if req_exam_id and req_exam_id != 'ALL' and str(r['exam_id']) != req_exam_id:
+                continue
+            results.append(r)
+
+        results.sort(key=lambda r: (
+            -(r['total_score'] if r['total_score'] is not None else -1),
+            r['student_school'],
+            r['student_class'],
+            r['student_name'].lower()
+        ))
+
+        submitted_results = [r for r in results if r['total_score'] is not None]
+        scores = [r['total_score'] for r in submitted_results]
+
+        exams_breakdown = []
+        for eb in exams_breakdown_map.values():
+            sc_list = eb['scores']
+            exams_breakdown.append({
+                'exam_id': eb['exam_id'],
+                'exam_title': eb['exam_title'],
+                'total_assigned': eb['total_assigned'],
+                'submitted': eb['submitted'],
+                'in_progress': eb['in_progress'],
+                'locked': eb['locked'],
+                'average_score': round(sum(sc_list) / len(sc_list), 2) if sc_list else None,
+                'highest_score': round(max(sc_list), 2) if sc_list else None,
+                'lowest_score': round(min(sc_list), 2) if sc_list else None,
+            })
+
+        s_released, _ = sitting.are_results_released(now=now)
         summary = {
             'sitting_id': sitting.id,
             'sitting_name': sitting.name,
             'room_code': sitting.room_code,
+            'can_control': can_control,
+            'results_released': s_released,
+            'result_release_at': sitting.result_release_at.isoformat() if sitting.result_release_at else None,
             'total_assigned': len(results),
-            'total_submitted': len(submitted_results),
-            'total_in_progress': sum(1 for r in results if r['status'] == 'IN_PROGRESS'),
+            'total_submitted': sum(1 for r in results if r['status'] == 'SUBMITTED'),
+            'total_in_progress': sum(1 for r in results if r['status'] == 'IN_PROGRESS' and not r['is_locked']),
+            'total_locked': sum(1 for r in results if r['is_locked'] or r['status'] == 'LOCKED_VIOLATION'),
             'total_not_started': sum(1 for r in results if r['status'] == 'NOT_STARTED'),
             'average_score': round(sum(scores) / len(scores), 2) if scores else None,
             'highest_score': max(scores) if scores else None,
             'lowest_score': min(scores) if scores else None,
+            'available_schools': sorted(list(school_set)),
+            'available_classes': sorted(list(class_set)),
+            'award_config': award_meta['award_config'],
+            'award_summary': award_meta['award_summary'],
+            'school_medal_tally': award_meta['school_medal_tally'],
+            'exams_breakdown': exams_breakdown,
         }
+        return summary, results
 
+    @action(detail=True, methods=['get'])
+    def results(self, request, pk=None):
+        """Bảng kết quả tổng hợp & giám sát trực tiếp toàn bộ thí sinh trong Ca thi"""
+        sitting = self.get_object()
+        summary, results = self._build_sitting_results_payload(sitting, request.query_params, request.user)
         return Response({
             "success": True,
             "summary": summary,
             "results": results
         })
 
+    @action(detail=True, methods=['get'], url_path='export-excel')
+    def export_excel(self, request, pk=None):
+        """Xuất Excel 3 sheet chuyên nghiệp cho toàn Ca thi tập trung"""
+        import io
+        import openpyxl
+        from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+        from openpyxl.utils import get_column_letter
+        from django.http import HttpResponse
+
+        sitting = self.get_object()
+        summary, results = self._build_sitting_results_payload(sitting, request.query_params, request.user)
+
+        wb = openpyxl.Workbook()
+        header_font = Font(bold=True, color='FFFFFF', size=11)
+        header_fill = PatternFill(start_color='1E3A8A', end_color='1E3A8A', fill_type='solid')
+        title_font = Font(bold=True, size=14, color='0F172A')
+        thin = Border(
+            left=Side(style='thin', color='CBD5E1'),
+            right=Side(style='thin', color='CBD5E1'),
+            top=Side(style='thin', color='CBD5E1'),
+            bottom=Side(style='thin', color='CBD5E1'),
+        )
+
+        # Sheet 1: Bang diem Ca thi
+        ws1 = wb.active
+        ws1.title = '1. Bang diem Ca thi'
+        ws1.merge_cells('A1:L1')
+        ws1['A1'] = f"BẢNG ĐIỂM CA THI TẬP TRUNG: {sitting.name} (MÃ: {sitting.room_code})"
+        ws1['A1'].font = title_font
+        ws1['A1'].alignment = Alignment(horizontal='center', vertical='center')
+
+        headers1 = [
+            'STT', 'SBD', 'Họ và tên', 'Trường', 'Lớp', 'Mã đề thi',
+            'Trạng thái', 'Điểm P.I', 'Điểm P.II', 'Tổng điểm', 'Hạng / Trường', 'Giải thưởng'
+        ]
+        for col, h in enumerate(headers1, start=1):
+            cell = ws1.cell(row=3, column=col, value=h)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal='center', vertical='center')
+            cell.border = thin
+
+        for i, r in enumerate(results, start=1):
+            row_idx = 3 + i
+            rank_txt = f"#{r['rank_overall']} (#{r['rank_in_school']})" if r['rank_overall'] else '—'
+            vals = [
+                i, r['student_id_code'] or '—', r['student_name'], r['student_school'],
+                r['student_class'], r['exam_title'], r['status'],
+                r['part1_score'], r['part2_score'], r['total_score'],
+                rank_txt, r['award_label']
+            ]
+            for col, v in enumerate(vals, start=1):
+                c = ws1.cell(row=row_idx, column=col, value=v)
+                c.border = thin
+                c.alignment = Alignment(horizontal='center' if col in (1, 2, 7, 8, 9, 10, 11, 12) else 'left')
+
+        for col, w in enumerate([6, 12, 24, 24, 12, 28, 16, 10, 10, 11, 14, 16], start=1):
+            ws1.column_dimensions[get_column_letter(col)].width = w
+
+        # Sheet 2: Doi sanh Truong & Lop
+        ws2 = wb.create_sheet('2. Doi sanh Truong & Lop')
+        headers2 = ['Hạng đoàn', 'Trường', 'Số TS', 'Điểm TB', 'Cao nhất', 'Nhất', 'Nhì', 'Ba', 'KK', 'Tổng giải', 'Tỷ lệ đạt giải (%)']
+        for col, h in enumerate(headers2, start=1):
+            cell = ws2.cell(row=1, column=col, value=h)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal='center', vertical='center')
+            cell.border = thin
+
+        for idx, sc in enumerate(summary['school_medal_tally'], start=1):
+            vals = [
+                idx, sc['school_name'], sc['student_count'], sc['avg_score'], sc['highest_score'],
+                sc['first_count'], sc['second_count'], sc['third_count'], sc['honorable_count'],
+                sc['total_awards'], sc['award_rate']
+            ]
+            for col, v in enumerate(vals, start=1):
+                c = ws2.cell(row=1 + idx, column=col, value=v)
+                c.border = thin
+                c.alignment = Alignment(horizontal='center' if col != 2 else 'left')
+
+        for col, w in enumerate([10, 28, 8, 10, 10, 8, 8, 8, 8, 10, 16], start=1):
+            ws2.column_dimensions[get_column_letter(col)].width = w
+
+        # Sheet 3: Thong ke theo Ma de
+        ws3 = wb.create_sheet('3. Thong ke theo Ma de')
+        headers3 = ['STT', 'Mã đề thi', 'Tổng phân', 'Đã nộp', 'Đang làm', 'Bị khóa', 'Điểm TB', 'Cao nhất', 'Thấp nhất']
+        for col, h in enumerate(headers3, start=1):
+            cell = ws3.cell(row=1, column=col, value=h)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal='center', vertical='center')
+            cell.border = thin
+
+        for idx, eb in enumerate(summary['exams_breakdown'], start=1):
+            vals = [
+                idx, eb['exam_title'], eb['total_assigned'], eb['submitted'], eb['in_progress'],
+                eb['locked'], eb['average_score'], eb['highest_score'], eb['lowest_score']
+            ]
+            for col, v in enumerate(vals, start=1):
+                c = ws3.cell(row=1 + idx, column=col, value=v)
+                c.border = thin
+                c.alignment = Alignment(horizontal='center' if col != 2 else 'left')
+
+        for col, w in enumerate([6, 36, 12, 10, 10, 10, 10, 10, 10], start=1):
+            ws3.column_dimensions[get_column_letter(col)].width = w
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        resp = HttpResponse(
+            buf.getvalue(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        resp['Content-Disposition'] = f'attachment; filename="Bang_diem_Ca_thi_{sitting.room_code}.xlsx"'
+        return resp
+
     @action(detail=True, methods=['get', 'post'])
     def broadcasts(self, request, pk=None):
+        from .access_policy import can_teacher_control_sitting
         sitting = self.get_object()
         from assessment.models import ExamBroadcast
-        
+
         if request.method == 'GET':
             broadcasts = ExamBroadcast.objects.filter(sitting=sitting).order_by('-created_at')
             data = [{"id": b.id, "message": b.message, "created_at": b.created_at} for b in broadcasts]
             return Response(data)
-            
+
         elif request.method == 'POST':
-            if request.user.role not in ['ADMIN', 'TEACHER'] and not request.user.is_superuser:
-                return Response({"detail": "Không có quyền gửi thông báo."}, status=status.HTTP_403_FORBIDDEN)
-                
+            if not can_teacher_control_sitting(request.user, sitting):
+                return Response({"detail": "Chỉ giáo viên chủ trì ca thi hoặc Quản trị viên mới có quyền gửi thông báo."}, status=status.HTTP_403_FORBIDDEN)
+
             message = request.data.get('message', '').strip()
             if not message:
                 return Response({"detail": "Nội dung không được để trống."}, status=status.HTTP_400_BAD_REQUEST)
-                
+
             broadcast = ExamBroadcast.objects.create(sitting=sitting, message=message)
             return Response({
                 "id": broadcast.id,

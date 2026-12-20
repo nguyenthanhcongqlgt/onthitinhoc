@@ -10,6 +10,7 @@ import { MathFormula } from '../components/exam/MathFormula';
 import {
   AISettingsModal,
   getStoredAISettings,
+  saveStoredAISettings,
   AISettings,
   AI_PROVIDERS,
 } from '../components/common/AISettingsModal';
@@ -448,6 +449,8 @@ export const validateQuestionsClient = (questionsList: any[]): ValidationSummary
     issues: IssueItem[];
   }> = [];
 
+  const seenPrompts = new Map<string, number>();
+
   questionsList.forEach((q, idx) => {
     const issues: IssueItem[] = [];
     const part_type = q.part_type || 'PART_I';
@@ -549,6 +552,22 @@ export const validateQuestionsClient = (questionsList: any[]): ValidationSummary
       }
     }
 
+    // 5. Duplicate question content check
+    const normalizedPrompt = content.toLowerCase().replace(/\s+/g, ' ').trim();
+    if (normalizedPrompt.length >= 20) {
+      if (seenPrompts.has(normalizedPrompt)) {
+        const dupIdx = seenPrompts.get(normalizedPrompt)!;
+        issues.push({
+          type: 'warning',
+          code: 'DUPLICATE_QUESTION_CONTENT',
+          message: `Nội dung câu hỏi bị trùng lặp với Câu ${dupIdx}.`,
+          suggestion: 'Kiểm tra và chỉnh sửa hoặc xóa bớt câu hỏi bị lặp.'
+        });
+      } else {
+        seenPrompts.set(normalizedPrompt, q.order_index || idx + 1);
+      }
+    }
+
     const has_error = issues.some((i) => i.type === 'error');
     const has_warning = issues.some((i) => i.type === 'warning');
 
@@ -607,6 +626,23 @@ export const ExamCreator: React.FC = () => {
 
   useEffect(() => {
     foldersApi.getFolders({ scope: 'all' }).then(setFolders).catch(console.error);
+    aiApi
+      .getSettings()
+      .then((res: any) => {
+        if (!res) return;
+        const local = getStoredAISettings();
+        saveStoredAISettings({
+          ...local,
+          provider: res.provider || local.provider,
+          model: res.model || local.model,
+          baseUrl: res.base_url || '',
+          autoExplain: res.auto_explain ?? local.autoExplain ?? true,
+          useSharedAdminApi: Boolean(res.use_shared_admin_api),
+        });
+      })
+      .catch(() => {
+        // Bỏ qua nếu chưa cấu hình AI
+      });
   }, []);
 
   // Exam Meta & Scoring
@@ -1466,18 +1502,27 @@ export const ExamCreator: React.FC = () => {
         isSyncingFromUI.current = true;
         setQuestions((prev) => {
           const updated = [...prev];
-          const r = res.results[0];
+          const r =
+            res.results.find((item: any) => Number(item.list_index) === globalIdx) ||
+            res.results[0];
           const currentQ = { ...updated[globalIdx] };
+          const normLbl = (s: any) => String(s || '').trim().replace(/[.)]+$/, '');
 
           if (currentQ.part_type === 'PART_I' && r.correct_option) {
+            const targetOpt = normLbl(r.correct_option).toUpperCase();
             currentQ.options = currentQ.options.map((opt: any) => ({
               ...opt,
-              is_correct: opt.label.toUpperCase() === r.correct_option.toUpperCase(),
+              is_correct: normLbl(opt.label).toUpperCase() === targetOpt,
             }));
           } else if (currentQ.part_type === 'PART_II' && r.sub_answers) {
+            const normalizedSub: Record<string, boolean> = {};
+            Object.entries(r.sub_answers).forEach(([k, v]) => {
+              normalizedSub[normLbl(k).toLowerCase()] = Boolean(v);
+            });
             currentQ.options = currentQ.options.map((opt: any) => {
-              const lbl = opt.label.toLowerCase();
-              const isCorrect = r.sub_answers[lbl] !== undefined ? Boolean(r.sub_answers[lbl]) : opt.is_correct;
+              const lbl = normLbl(opt.label).toLowerCase();
+              const isCorrect =
+                normalizedSub[lbl] !== undefined ? normalizedSub[lbl] : opt.is_correct;
               return {
                 ...opt,
                 is_correct: isCorrect,
