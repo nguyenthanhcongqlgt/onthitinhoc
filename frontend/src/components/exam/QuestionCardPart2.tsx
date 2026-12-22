@@ -112,7 +112,7 @@ export const QuestionCardPart2: React.FC<QuestionCardPart2Props> = React.memo(({
       </div>
 
       {/* Question Content */}
-      <div className={`text-slate-900 dark:text-slate-100 font-medium leading-relaxed mb-3 ${contentFontClass}`}>
+      <div className={`min-w-0 break-words [overflow-wrap:anywhere] text-slate-900 dark:text-slate-100 font-medium leading-relaxed mb-3 ${contentFontClass}`}>
         <MathFormula text={question.content} allowRunCode={allowRunCode} />
       </div>
 
@@ -148,11 +148,11 @@ export const QuestionCardPart2: React.FC<QuestionCardPart2Props> = React.memo(({
                   : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 hover:bg-slate-50 dark:hover:bg-slate-800/60'
               }`}
             >
-              <div className="flex items-start gap-3.5 flex-1">
+              <div className="flex items-start gap-3.5 flex-1 min-w-0">
                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-slate-200 dark:bg-slate-800 font-bold text-xs text-slate-800 dark:text-slate-200 border border-transparent dark:border-slate-700">
                   {option.display_label})
                 </span>
-                <div className={`font-medium text-slate-900 dark:text-slate-100 pt-0.5 leading-relaxed ${optionFontClass}`}>
+                <div className={`min-w-0 flex-1 break-words [overflow-wrap:anywhere] font-medium text-slate-900 dark:text-slate-100 pt-0.5 leading-relaxed ${optionFontClass}`}>
                   <MathFormula text={option.content} allowRunCode={allowRunCode} />
                   {option.code_snippet && (
                     <CodeViewer

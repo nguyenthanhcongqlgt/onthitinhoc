@@ -17,6 +17,7 @@ export const Login: React.FC = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [statusNote, setStatusNote] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [showForgotPass, setShowForgotPass] = useState(false);
 
@@ -44,28 +45,57 @@ export const Login: React.FC = () => {
     }
   }, [user]);
 
+  const isTransientServerError = (err: any) => {
+    const status = err?.response?.status;
+    return !err?.response || status === 502 || status === 503 || status === 504 || err?.code === 'ECONNABORTED';
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setStatusNote('');
     setIsLoading(true);
 
-    try {
+    const attemptLogin = async () => {
       const res = await login({ username, password });
       if (res.requires_2fa && res.temp_token) {
         setTempToken(res.temp_token);
         setUserDisplayName(res.full_name || res.username || username);
         setRequires2FA(true);
-        setIsLoading(false);
-        return;
+        return true;
       }
       if (res.user) {
         handleRedirectAfterLogin(res.user);
+        return true;
       }
+      return false;
+    };
+
+    try {
+      await attemptLogin();
     } catch (err: any) {
       console.error(err);
-      const detail = err.response?.data?.detail || 'Đăng nhập không thành công. Vui lòng kiểm tra lại thông tin.';
+      if (isTransientServerError(err)) {
+        setStatusNote('Máy chủ đang khởi động lại (Cold Start ~30-50s). Đang tự động kết nối lại...');
+        await new Promise((r) => setTimeout(r, 3500));
+        try {
+          await attemptLogin();
+          return;
+        } catch (retryErr: any) {
+          console.error(retryErr);
+          setStatusNote('');
+          if (isTransientServerError(retryErr)) {
+            setError('Máy chủ Backend (Render) đang khởi động, vui lòng đợi khoảng 20-30 giây rồi bấm Đăng nhập lại.');
+          } else {
+            setError(retryErr.response?.data?.detail || 'Tên đăng nhập hoặc mật khẩu không chính xác.');
+          }
+          return;
+        }
+      }
+      const detail = err.response?.data?.detail || 'Tên đăng nhập hoặc mật khẩu không chính xác.';
       setError(detail);
     } finally {
+      setStatusNote('');
       setIsLoading(false);
     }
   };
@@ -134,6 +164,13 @@ export const Login: React.FC = () => {
                 <div className="mt-0.5 font-semibold text-blue-200 line-clamp-1">{targetExamTitle}</div>
                 <p className="mt-1 text-[11px] text-slate-400">Đăng nhập tài khoản học sinh để vào làm bài trực tiếp.</p>
               </div>
+            </div>
+          )}
+
+          {statusNote && (
+            <div className="mb-6 flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs font-medium text-amber-300">
+              <Sparkles className="h-5 w-5 shrink-0 text-amber-400 animate-pulse" />
+              <span>{statusNote}</span>
             </div>
           )}
 

@@ -106,7 +106,7 @@ export const QuestionCardPart1: React.FC<QuestionCardPart1Props> = React.memo(({
       </div>
 
       {/* Question Content */}
-      <div className={`text-slate-900 dark:text-slate-100 font-medium leading-relaxed mb-3 ${contentFontClass}`}>
+      <div className={`min-w-0 break-words [overflow-wrap:anywhere] text-slate-900 dark:text-slate-100 font-medium leading-relaxed mb-3 ${contentFontClass}`}>
         <MathFormula text={question.content} allowRunCode={allowRunCode} />
       </div>
 
@@ -128,7 +128,7 @@ export const QuestionCardPart1: React.FC<QuestionCardPart1Props> = React.memo(({
           const isCorrect = showAnswerKey && option.is_correct === true;
 
           return (
-            <div key={option.id} className="group flex items-stretch gap-2">
+            <div key={option.id} className="group flex items-stretch gap-2 min-w-0">
               <button
                 type="button"
                 data-p1-option="true"
@@ -141,7 +141,7 @@ export const QuestionCardPart1: React.FC<QuestionCardPart1Props> = React.memo(({
                     onToggleEliminate(question.id, option.id);
                   }
                 }}
-                className={`flex-1 flex cursor-pointer items-start gap-3 rounded-2xl border p-3 text-left transition-all sm:p-4 ${
+                className={`flex-1 min-w-0 flex cursor-pointer items-start gap-3 rounded-2xl border p-3 text-left transition-all sm:p-4 ${
                   isCorrect
                     ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/35 ring-2 ring-emerald-500/50 shadow-sm'
                     : isEliminated

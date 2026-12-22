@@ -1771,7 +1771,7 @@ export const ExamRoom: React.FC = () => {
       {/* Main Examination Layout */}
       <div className="max-w-[1600px] mx-auto w-full px-4 sm:px-6 py-6 flex-1 grid grid-cols-1 lg:grid-cols-4 gap-6">
         {/* Main Questions Column */}
-        <main className="lg:col-span-3 space-y-8">
+        <main className="lg:col-span-3 min-w-0 space-y-8">
           {/* SECTION 1: PHẦN I */}
           <section className="space-y-5" id="section-part1">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-blue-600 pb-2.5">
