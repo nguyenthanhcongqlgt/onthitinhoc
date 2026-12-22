@@ -552,11 +552,13 @@ export const validateQuestionsClient = (questionsList: any[]): ValidationSummary
       }
     }
 
-    // 5. Duplicate question content check
+    // 5. Duplicate question content check (include code_snippet so questions with same prompt but different code are not flagged)
     const normalizedPrompt = content.toLowerCase().replace(/\s+/g, ' ').trim();
-    if (normalizedPrompt.length >= 20) {
-      if (seenPrompts.has(normalizedPrompt)) {
-        const dupIdx = seenPrompts.get(normalizedPrompt)!;
+    const normalizedCode = (q.code_snippet || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const duplicateKey = normalizedCode ? `${normalizedPrompt}|||${normalizedCode}` : normalizedPrompt;
+    if (normalizedPrompt.length >= 20 || normalizedCode.length >= 20) {
+      if (seenPrompts.has(duplicateKey)) {
+        const dupIdx = seenPrompts.get(duplicateKey)!;
         issues.push({
           type: 'warning',
           code: 'DUPLICATE_QUESTION_CONTENT',
@@ -564,7 +566,7 @@ export const validateQuestionsClient = (questionsList: any[]): ValidationSummary
           suggestion: 'Kiểm tra và chỉnh sửa hoặc xóa bớt câu hỏi bị lặp.'
         });
       } else {
-        seenPrompts.set(normalizedPrompt, q.order_index || idx + 1);
+        seenPrompts.set(duplicateKey, q.order_index || idx + 1);
       }
     }
 
