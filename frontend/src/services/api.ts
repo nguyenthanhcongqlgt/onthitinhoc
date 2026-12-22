@@ -102,17 +102,23 @@ apiClient.interceptors.response.use(
           });
           const newAccessToken = res.data.access;
           localStorage.setItem('access_token', newAccessToken);
+          if (res.data.refresh) {
+            localStorage.setItem('refresh_token', res.data.refresh);
+          }
           
           processQueue(null, newAccessToken);
           
           originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
           return apiClient(originalRequest);
-        } catch (refreshErr) {
+        } catch (refreshErr: any) {
           processQueue(refreshErr, null);
-          localStorage.removeItem('access_token');
-          localStorage.removeItem('refresh_token');
-          localStorage.removeItem('user');
-          window.location.href = '/login';
+          const status = refreshErr?.response?.status;
+          if (status === 400 || status === 401) {
+            localStorage.removeItem('access_token');
+            localStorage.removeItem('refresh_token');
+            localStorage.removeItem('user');
+            window.location.href = '/login';
+          }
           return Promise.reject(refreshErr);  // L5: tránh resolve undefined
         } finally {
           isRefreshing = false;
