@@ -913,6 +913,25 @@ export interface QuestionStudentDetail {
   subitems?: QuestionStudentSubitem[];
 }
 
+export interface QuestionBreakdownOption {
+  id: number;
+  label: string;
+  content: string;
+  code_snippet?: string;
+  is_correct: boolean;
+  explanation?: string;
+  // Part I stats
+  selected_count?: number;
+  selected_percentage?: number;
+  // Part II stats
+  true_count?: number;
+  false_count?: number;
+  correct_count?: number;
+  wrong_count?: number;
+  unanswered_count?: number;
+  correct_percentage?: number;
+}
+
 export interface QuestionBreakdown {
   question_id: number;
   order_index: number;
@@ -920,6 +939,14 @@ export interface QuestionBreakdown {
   branch: string;
   content_snippet: string;
   full_content?: string;
+  content?: string;
+  code_snippet?: string;
+  code_language?: string;
+  explanation?: string;
+  has_image?: boolean;
+  has_code?: boolean;
+  options?: QuestionBreakdownOption[];
+  active_students_count?: number;
   total_attempts: number;
   correct_count: number;
   wrong_count: number;

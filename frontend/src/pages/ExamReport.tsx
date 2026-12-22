@@ -41,6 +41,8 @@ import {
   Unlock,
   UserX,
   GraduationCap,
+  Image as ImageIcon,
+  Code2,
 } from 'lucide-react';
 
 export const ExamReport: React.FC = () => {
@@ -65,7 +67,7 @@ export const ExamReport: React.FC = () => {
   const [trackingStudent, setTrackingStudent] = useState<{ id: number; name: string } | null>(null);
   const [reportMode, setReportMode] = useState<'OVERVIEW' | 'HSG' | 'THPT'>('OVERVIEW');
   const [pinnedQuestionId, setPinnedQuestionId] = useState<number | null>(null);
-  const [expandedAnalysisQid, setExpandedAnalysisQid] = useState<number | null>(null);
+  const [expandedAnalysisQids, setExpandedAnalysisQids] = useState<Set<number>>(() => new Set());
 
   const fetchAnalytics = useCallback(async (classFilter?: string, schoolFilter?: string) => {
     if (!examId) return;
@@ -86,7 +88,7 @@ export const ExamReport: React.FC = () => {
 
   useEffect(() => {
     setPinnedQuestionId(null);
-    setExpandedAnalysisQid(null);
+    setExpandedAnalysisQids(new Set());
     fetchAnalytics(selectedClass, selectedSchool);
   }, [fetchAnalytics, selectedClass, selectedSchool]);
 
@@ -1050,6 +1052,32 @@ export const ExamReport: React.FC = () => {
             (data.per_question_breakdown || []).map((qb) => [qb.question_id, qb])
           );
           const canExpandDetails = Boolean(data.include_student_question_details);
+          const expandableQids = data.questions_analysis
+            .filter((q) => breakdownMap.has(q.question_id))
+            .map((q) => q.question_id);
+          const allExpanded =
+            expandableQids.length > 0 &&
+            expandableQids.every((id) => expandedAnalysisQids.has(id));
+
+          const toggleQuestionExpand = (qid: number) => {
+            setExpandedAnalysisQids((prev) => {
+              const next = new Set(prev);
+              if (next.has(qid)) {
+                next.delete(qid);
+              } else {
+                next.add(qid);
+              }
+              return next;
+            });
+          };
+
+          const handleToggleExpandAll = () => {
+            if (allExpanded) {
+              setExpandedAnalysisQids(new Set());
+            } else {
+              setExpandedAnalysisQids(new Set(expandableQids));
+            }
+          };
 
           return (
             <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
@@ -1058,11 +1086,30 @@ export const ExamReport: React.FC = () => {
                   <Target className="h-4 w-4 text-emerald-400" />
                   Phân Tích Chất Lượng Câu Hỏi (Item Analysis)
                 </h3>
-                {canExpandDetails && (
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[11px] text-slate-400">
-                    Bấm vào từng dòng câu hỏi để xem chi tiết ai đúng / ai sai
+                    Bấm vào từng dòng để xem đầy đủ câu hỏi, ảnh, phương án{canExpandDetails ? ' & chi tiết HS' : ''}
                   </span>
-                )}
+                  {expandableQids.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleToggleExpandAll}
+                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 hover:bg-indigo-500/25 px-2.5 py-1 text-[11px] font-semibold text-indigo-300 transition-colors"
+                    >
+                      {allExpanded ? (
+                        <>
+                          <ChevronUp className="h-3.5 w-3.5" />
+                          Thu gọn tất cả
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown className="h-3.5 w-3.5" />
+                          Mở rộng tất cả
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
@@ -1074,15 +1121,15 @@ export const ExamReport: React.FC = () => {
                       <th className="pb-2.5 font-bold text-center">Tỷ lệ đúng</th>
                       <th className="pb-2.5 font-bold text-center">Đánh giá</th>
                       <th className="pb-2.5 font-bold text-center">Độ phân hóa</th>
-                      {canExpandDetails && (
-                        <th className="pb-2.5 font-bold text-right">Chi tiết HS</th>
-                      )}
+                      <th className="pb-2.5 font-bold text-right">
+                        {canExpandDetails ? 'Chi tiết HS' : 'Xem đề'}
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60 text-slate-300">
                     {data.questions_analysis.map((q) => {
                       const qb = breakdownMap.get(q.question_id);
-                      const isExpanded = expandedAnalysisQid === q.question_id;
+                      const isExpanded = expandedAnalysisQids.has(q.question_id);
                       const details = qb?.student_details || [];
                       const wrongP1 =
                         qb?.part_type === 'PART_I'
@@ -1097,27 +1144,42 @@ export const ExamReport: React.FC = () => {
                       return (
                         <React.Fragment key={q.question_id}>
                           <tr
-                            onClick={
-                              canExpandDetails && qb
-                                ? () =>
-                                    setExpandedAnalysisQid((prev) =>
-                                      prev === q.question_id ? null : q.question_id
-                                    )
-                                : undefined
-                            }
+                            onClick={qb ? () => toggleQuestionExpand(q.question_id) : undefined}
                             className={`hover:bg-slate-800/40 transition-colors ${
-                              canExpandDetails && qb ? 'cursor-pointer' : ''
+                              qb ? 'cursor-pointer' : ''
                             } ${isExpanded ? 'bg-indigo-950/30' : ''}`}
                           >
                             <td className="py-2.5 font-bold font-mono text-white">#{q.order_index}</td>
-                            <td className="py-2.5">
+                            <td className="py-2.5 whitespace-nowrap">
                               <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
                                 {q.part_type} {q.branch !== 'COMMON' ? `(${q.branch})` : ''}
                               </span>
                             </td>
-                            <td className="py-2.5 text-slate-400 max-w-xs truncate">{q.content_snippet}</td>
+                            <td className="py-2.5 text-slate-400 max-w-xs">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="truncate">{q.content_snippet}</span>
+                                {qb?.has_image && (
+                                  <span
+                                    className="inline-flex items-center gap-0.5 shrink-0 rounded bg-sky-500/15 border border-sky-500/30 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300"
+                                    title="Câu hỏi có hình ảnh"
+                                  >
+                                    <ImageIcon className="h-2.5 w-2.5" />
+                                    Ảnh
+                                  </span>
+                                )}
+                                {qb?.has_code && (
+                                  <span
+                                    className="inline-flex items-center gap-0.5 shrink-0 rounded bg-violet-500/15 border border-violet-500/30 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300"
+                                    title="Câu hỏi có đoạn mã"
+                                  >
+                                    <Code2 className="h-2.5 w-2.5" />
+                                    Code
+                                  </span>
+                                )}
+                              </div>
+                            </td>
                             <td className="py-2.5 text-center font-bold text-white">{q.facility_index}%</td>
-                            <td className="py-2.5 text-center">
+                            <td className="py-2.5 text-center whitespace-nowrap">
                               <span
                                 className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
                                   q.facility_index >= 70
@@ -1133,11 +1195,11 @@ export const ExamReport: React.FC = () => {
                             <td className="py-2.5 text-center font-mono font-semibold text-indigo-300">
                               +{q.discrimination_index}
                             </td>
-                            {canExpandDetails && (
-                              <td className="py-2.5 text-right whitespace-nowrap">
-                                {qb ? (
-                                  <span className="inline-flex items-center gap-1.5 text-[11px]">
-                                    {qb.part_type === 'PART_I' ? (
+                            <td className="py-2.5 text-right whitespace-nowrap">
+                              {qb ? (
+                                <span className="inline-flex items-center gap-1.5 text-[11px]">
+                                  {canExpandDetails ? (
+                                    qb.part_type === 'PART_I' ? (
                                       wrongP1.length > 0 ? (
                                         <span
                                           className="text-rose-300 max-w-[200px] truncate"
@@ -1157,26 +1219,31 @@ export const ExamReport: React.FC = () => {
                                           ? `${p2WithMistake.length}/${p2Active.length} HS sai ý`
                                           : '100% đúng 4/4 ý'}
                                       </span>
-                                    )}
-                                    {isExpanded ? (
-                                      <ChevronUp className="h-3.5 w-3.5 text-indigo-400" />
-                                    ) : (
-                                      <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
-                                    )}
-                                  </span>
-                                ) : (
-                                  <span className="text-slate-600">—</span>
-                                )}
-                              </td>
-                            )}
+                                    )
+                                  ) : (
+                                    <span className="text-indigo-300 font-medium">
+                                      {isExpanded ? 'Thu gọn' : 'Xem đầy đủ'}
+                                    </span>
+                                  )}
+                                  {isExpanded ? (
+                                    <ChevronUp className="h-3.5 w-3.5 text-indigo-400" />
+                                  ) : (
+                                    <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
+                                  )}
+                                </span>
+                              ) : (
+                                <span className="text-slate-600">—</span>
+                              )}
+                            </td>
                           </tr>
-                          {canExpandDetails && qb && isExpanded && (
+                          {qb && isExpanded && (
                             <tr className="bg-slate-950/60">
-                              <td colSpan={7} className="p-3">
+                              <td colSpan={7} className="p-3 min-w-0">
                                 <QuestionStudentDetailPanel
                                   question={qb}
                                   compact
-                                  onClose={() => setExpandedAnalysisQid(null)}
+                                  showStudentSection={canExpandDetails}
+                                  onClose={() => toggleQuestionExpand(q.question_id)}
                                 />
                               </td>
                             </tr>

@@ -2151,6 +2151,10 @@ class ExamAnalyticsView(APIView):
             correct_answer_label = None
             subitem_keys = []
             student_details = []
+            p1_selected_by_opt_id = {}
+            p1_selected_by_label = {}
+            p2_sub_stats = {}
+            p2_active_count = 0
 
             if q.part_type == Question.PartType.PART_I:
                 correct_opt = next((o for o in opts_sorted if o.is_correct), None)
@@ -2166,8 +2170,11 @@ class ExamAnalyticsView(APIView):
                     else:
                         if ans.selected_option:
                             chosen_lbl = (ans.selected_option.label or '').upper().rstrip('.')
+                            p1_selected_by_opt_id[ans.selected_option_id] = p1_selected_by_opt_id.get(ans.selected_option_id, 0) + 1
                         else:
                             chosen_lbl = (ans.selected_option_label or '').upper().rstrip('.')
+                            if chosen_lbl:
+                                p1_selected_by_label[chosen_lbl] = p1_selected_by_label.get(chosen_lbl, 0) + 1
                         if ans.is_correct:
                             correct_count += 1
                             st_status = 'CORRECT'
@@ -2190,6 +2197,13 @@ class ExamAnalyticsView(APIView):
                 for o_idx, opt in enumerate(opts_sorted):
                     lbl = (opt.label or chr(97 + o_idx)).lower().rstrip('.)')
                     subitem_keys.append({'label': lbl, 'key': 'Đ' if opt.is_correct else 'S'})
+                    p2_sub_stats[lbl] = {
+                        'true_count': 0,
+                        'false_count': 0,
+                        'correct_count': 0,
+                        'wrong_count': 0,
+                        'unanswered_count': 0,
+                    }
 
                 total_subs = len(opts_sorted) or 4
                 for s in sorted_student_sessions:
@@ -2201,6 +2215,22 @@ class ExamAnalyticsView(APIView):
                         and q_br in skipped_branches_by_sid.get(s.id, set())
                         and not eval_p2['has_any']
                     )
+
+                    if not is_branch_skipped:
+                        p2_active_count += 1
+                        for si in eval_p2['subitems']:
+                            st_entry = p2_sub_stats.get(si['label'])
+                            if st_entry is not None:
+                                if si['chosen'] == 'Đ':
+                                    st_entry['true_count'] += 1
+                                elif si['chosen'] == 'S':
+                                    st_entry['false_count'] += 1
+                                if si['is_correct'] is True:
+                                    st_entry['correct_count'] += 1
+                                elif si['is_correct'] is False:
+                                    st_entry['wrong_count'] += 1
+                                else:
+                                    st_entry['unanswered_count'] += 1
 
                     if not eval_p2['has_any']:
                         skipped_count += 1
@@ -2236,8 +2266,67 @@ class ExamAnalyticsView(APIView):
                             "subitems": eval_p2['subitems'],
                         })
 
-            clean_content = (q.content or '').strip().replace('\n', ' ')
+            raw_content = q.content or ''
+            clean_content = raw_content.strip().replace('\n', ' ')
             total_for_pct = max(total_submissions, 1)
+
+            def _text_has_img(txt: str) -> bool:
+                low = (txt or '').lower()
+                return ('![' in low and '](' in low) or '[image:' in low
+
+            def _text_has_code(txt: str) -> bool:
+                low = (txt or '').lower()
+                return '```' in low or '[code' in low
+
+            options_payload = []
+            has_img = _text_has_img(raw_content)
+            has_code = bool((q.code_snippet or '').strip()) or _text_has_code(raw_content)
+            for o_idx, opt in enumerate(opts_sorted):
+                opt_content = opt.content or ''
+                opt_code = opt.code_snippet or ''
+                if _text_has_img(opt_content):
+                    has_img = True
+                if opt_code.strip() or _text_has_code(opt_content):
+                    has_code = True
+
+                if q.part_type == Question.PartType.PART_I:
+                    opt_label = (opt.label or chr(65 + o_idx)).upper().rstrip('.)')
+                    sel_count = p1_selected_by_opt_id.get(opt.id, 0) + p1_selected_by_label.get(opt_label, 0)
+                    options_payload.append({
+                        "id": opt.id,
+                        "label": opt_label,
+                        "content": opt_content,
+                        "code_snippet": opt_code,
+                        "is_correct": bool(opt.is_correct),
+                        "explanation": opt.explanation or '',
+                        "selected_count": sel_count,
+                        "selected_percentage": round((sel_count / total_for_pct) * 100, 1),
+                    })
+                else:
+                    opt_label = (opt.label or chr(97 + o_idx)).lower().rstrip('.)')
+                    st_entry = p2_sub_stats.get(opt_label, {
+                        'true_count': 0,
+                        'false_count': 0,
+                        'correct_count': 0,
+                        'wrong_count': 0,
+                        'unanswered_count': 0,
+                    })
+                    denom = p2_active_count
+                    options_payload.append({
+                        "id": opt.id,
+                        "label": opt_label,
+                        "content": opt_content,
+                        "code_snippet": opt_code,
+                        "is_correct": bool(opt.is_correct),
+                        "explanation": opt.explanation or '',
+                        "true_count": st_entry['true_count'],
+                        "false_count": st_entry['false_count'],
+                        "correct_count": st_entry['correct_count'],
+                        "wrong_count": st_entry['wrong_count'],
+                        "unanswered_count": st_entry['unanswered_count'],
+                        "correct_percentage": round((st_entry['correct_count'] / denom) * 100, 1) if denom > 0 else 0.0,
+                    })
+
             item_payload = {
                 "question_id": q.id,
                 "order_index": q.order_index,
@@ -2245,6 +2334,16 @@ class ExamAnalyticsView(APIView):
                 "branch": q.branch,
                 "content_snippet": (clean_content[:60] + '...') if len(clean_content) > 60 else clean_content,
                 "full_content": (clean_content[:260] + '...') if len(clean_content) > 260 else clean_content,
+                "content": raw_content,
+                "code_snippet": q.code_snippet or '',
+                "code_language": q.code_language or 'python',
+                "explanation": q.explanation or '',
+                "has_image": has_img,
+                "has_code": has_code,
+                "options": options_payload,
+                "correct_answer": correct_answer_label,
+                "subitem_keys": subitem_keys,
+                "active_students_count": p2_active_count if q.part_type != Question.PartType.PART_I else total_submissions,
                 "total_attempts": ans_count,
                 "correct_count": correct_count,
                 "wrong_count": wrong_count,
@@ -2256,8 +2355,6 @@ class ExamAnalyticsView(APIView):
                 "skipped_percentage": round((skipped_count / total_for_pct) * 100, 1),
             }
             if include_student_question_details:
-                item_payload["correct_answer"] = correct_answer_label
-                item_payload["subitem_keys"] = subitem_keys
                 item_payload["student_details"] = student_details
 
             per_question_breakdown.append(item_payload)
