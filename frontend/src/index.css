@@ -118,6 +118,7 @@ html.light-teal body {
 
 /* Background Slate 900 -> Minty light background */
 html.light-teal .bg-slate-900,
+html.light-teal .bg-slate-900\/95,
 html.light-teal .bg-slate-900\/90,
 html.light-teal .bg-slate-900\/80,
 html.light-teal .bg-slate-900\/70,
@@ -129,6 +130,7 @@ html.light-teal .bg-slate-900\/50 {
 /* Top Headers, Navbars & Floating Bars */
 html.light-teal header,
 html.light-teal .bg-slate-950,
+html.light-teal .bg-slate-950\/95,
 html.light-teal .bg-slate-950\/90,
 html.light-teal .bg-slate-950\/80,
 html.light-teal .bg-slate-950\/70,
@@ -141,6 +143,7 @@ html.light-teal .bg-slate-950\/50 {
 
 /* Cards, Panels & Modals -> Crisp White with Mint border */
 html.light-teal .bg-slate-800,
+html.light-teal .bg-slate-800\/95,
 html.light-teal .bg-slate-800\/90,
 html.light-teal .bg-slate-800\/80,
 html.light-teal .bg-slate-800\/70,
