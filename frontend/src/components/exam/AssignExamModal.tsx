@@ -22,6 +22,11 @@ import {
   Plus,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import {
+  DateTimePickerField,
+  parseLocalDateTimeValue,
+  toLocalDateTimeValue,
+} from '../common/DateTimePickerField';
 
 interface AssignExamModalProps {
   exam: ExamInfo;
@@ -494,47 +499,128 @@ export const AssignExamModal: React.FC<AssignExamModalProps> = ({
 
           {/* Scheduled Release Times */}
           <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
                 <Calendar className="h-4 w-4 text-blue-400" />
-                Hẹn giờ mở đề, hạn chót & công bố điểm
+                Hẹn giờ mở đề, hạn chót &amp; công bố điểm
               </span>
+              <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const now = new Date();
+                    now.setSeconds(0, 0);
+                    setAssignedStartTime(toLocalDateTimeValue(now));
+                  }}
+                  className="px-2 py-0.5 rounded-lg border border-blue-500/35 bg-blue-500/15 hover:bg-blue-500/25 text-[10px] font-bold text-blue-300 transition-colors cursor-pointer"
+                >
+                  Mở ngay
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const dur = Number(exam.duration_minutes) || 45;
+                    const base = parseLocalDateTimeValue(assignedStartTime) || new Date();
+                    if (!assignedStartTime) {
+                      const s = new Date(base);
+                      s.setSeconds(0, 0);
+                      setAssignedStartTime(toLocalDateTimeValue(s));
+                    }
+                    const end = new Date(base.getTime() + (dur + 10) * 60 * 1000);
+                    end.setSeconds(0, 0);
+                    setAssignedEndTime(toLocalDateTimeValue(end));
+                  }}
+                  className="px-2 py-0.5 rounded-lg border border-indigo-500/35 bg-indigo-500/15 hover:bg-indigo-500/25 text-[10px] font-bold text-indigo-300 transition-colors cursor-pointer"
+                >
+                  Hạn chót +{(Number(exam.duration_minutes) || 45) + 10}p
+                </button>
+                {assignedEndTime && (
+                  <button
+                    type="button"
+                    onClick={() => setResultReleaseAt(assignedEndTime)}
+                    className="px-2 py-0.5 rounded-lg border border-amber-500/35 bg-amber-500/15 hover:bg-amber-500/25 text-[10px] font-bold text-amber-300 transition-colors cursor-pointer"
+                  >
+                    Công bố khi hết giờ
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <div>
-                <label className="block text-slate-400 font-semibold mb-1">Giờ mở đề:</label>
-                <input
-                  type="datetime-local"
-                  value={assignedStartTime}
-                  onChange={(e) => setAssignedStartTime(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-slate-200 focus:border-blue-500 focus:outline-none font-mono text-[11px]"
-                />
-                <p className="text-[10px] text-slate-500 mt-0.5">Trống = mở ngay</p>
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <DateTimePickerField
+                label="Giờ mở đề"
+                value={assignedStartTime}
+                onChange={setAssignedStartTime}
+                placeholder="Chọn ngày & giờ mở..."
+                helperText="Trống = mở ngay"
+              />
 
-              <div>
-                <label className="block text-slate-400 font-semibold mb-1">Hạn chót nộp bài:</label>
-                <input
-                  type="datetime-local"
-                  value={assignedEndTime}
-                  onChange={(e) => setAssignedEndTime(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-slate-200 focus:border-blue-500 focus:outline-none font-mono text-[11px]"
-                />
-                <p className="text-[10px] text-slate-500 mt-0.5">Trống = không giới hạn</p>
-              </div>
-
-              <div>
-                <label className="block text-slate-400 font-semibold mb-1">Giờ công bố điểm:</label>
-                <input
-                  type="datetime-local"
-                  value={resultReleaseAt}
-                  onChange={(e) => setResultReleaseAt(e.target.value)}
-                  className="w-full rounded-xl border border-amber-500/40 bg-slate-900 px-2.5 py-2 text-amber-200 focus:border-amber-400 focus:outline-none font-mono text-[11px]"
-                />
-                <p className="text-[10px] text-slate-500 mt-0.5">Khóa điểm tới đúng giờ này</p>
-              </div>
+              <DateTimePickerField
+                label="Hạn chót nộp bài"
+                value={assignedEndTime}
+                onChange={setAssignedEndTime}
+                minValue={assignedStartTime || undefined}
+                placeholder="Chọn ngày & giờ kết thúc..."
+                helperText="Trống = không giới hạn"
+                presets={[
+                  {
+                    label: `+${Number(exam.duration_minutes) || 45}p (đúng giờ đề)`,
+                    getValue: () => {
+                      const base = parseLocalDateTimeValue(assignedStartTime) || new Date();
+                      const d = new Date(base.getTime() + (Number(exam.duration_minutes) || 45) * 60 * 1000);
+                      d.setSeconds(0, 0);
+                      return toLocalDateTimeValue(d);
+                    },
+                  },
+                  {
+                    label: `+${(Number(exam.duration_minutes) || 45) + 10}p (+10p dự phòng)`,
+                    getValue: () => {
+                      const base = parseLocalDateTimeValue(assignedStartTime) || new Date();
+                      const d = new Date(base.getTime() + ((Number(exam.duration_minutes) || 45) + 10) * 60 * 1000);
+                      d.setSeconds(0, 0);
+                      return toLocalDateTimeValue(d);
+                    },
+                  },
+                  {
+                    label: 'Cuối ngày 23:55',
+                    getValue: () => {
+                      const base = parseLocalDateTimeValue(assignedStartTime) || new Date();
+                      base.setHours(23, 55, 0, 0);
+                      return toLocalDateTimeValue(base);
+                    },
+                  },
+                ]}
+              />
             </div>
+
+            <DateTimePickerField
+              label="Giờ công bố điểm"
+              accent="amber"
+              value={resultReleaseAt}
+              onChange={setResultReleaseAt}
+              minValue={assignedEndTime || assignedStartTime || undefined}
+              placeholder="Chọn thời điểm công bố điểm (tùy chọn)..."
+              helperText="Khóa điểm tới đúng giờ này"
+              presets={[
+                ...(assignedEndTime
+                  ? [
+                      {
+                        label: 'Ngay khi hết giờ',
+                        getValue: () => assignedEndTime,
+                      },
+                    ]
+                  : []),
+                {
+                  label: 'Ngày mai 17:00',
+                  getValue: () => {
+                    const d = new Date();
+                    d.setDate(d.getDate() + 1);
+                    d.setHours(17, 0, 0, 0);
+                    return toLocalDateTimeValue(d);
+                  },
+                },
+              ]}
+            />
           </div>
 
           {/* Part II Branch Mode Configuration (CS vs ICT) */}

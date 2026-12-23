@@ -20,6 +20,11 @@ import { ExamInfo, ExamScope, ExamSitting, SchoolItem } from '../../types';
 import { sittingsApi, authApi } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { ConfirmModal } from '../common/ConfirmModal';
+import {
+  DateTimePickerField,
+  parseLocalDateTimeValue,
+  toLocalDateTimeValue,
+} from '../common/DateTimePickerField';
 import { toast } from 'sonner';
 
 interface CreateSittingModalProps {
@@ -149,6 +154,48 @@ export function CreateSittingModal({
       : '';
   }, [selectedExams, availableExams]);
 
+  const maxSelectedDuration = useMemo(() => {
+    const chosen = availableExams.filter((e) => selectedExams.includes(e.id));
+    if (chosen.length === 0) return 45;
+    return Math.max(...chosen.map((e) => Number(e.duration_minutes) || 45));
+  }, [selectedExams, availableExams]);
+
+  const timeValidation = useMemo(() => {
+    const sDate = parseLocalDateTimeValue(startTime);
+    const eDate = parseLocalDateTimeValue(endTime);
+    const rDate = parseLocalDateTimeValue(resultReleaseAt);
+    const endBeforeStart = Boolean(sDate && eDate && eDate.getTime() <= sDate.getTime());
+    const diffMinutes = sDate && eDate ? Math.round((eDate.getTime() - sDate.getTime()) / 60000) : null;
+    const windowTooShort = Boolean(
+      diffMinutes !== null && diffMinutes > 0 && selectedExams.length > 0 && diffMinutes < maxSelectedDuration
+    );
+    const releaseBeforeEnd = Boolean(eDate && rDate && rDate.getTime() < eDate.getTime());
+    return { endBeforeStart, diffMinutes, windowTooShort, releaseBeforeEnd };
+  }, [startTime, endTime, resultReleaseAt, selectedExams.length, maxSelectedDuration]);
+
+  const handleQuickOpenNow = () => {
+    const now = new Date();
+    now.setSeconds(0, 0);
+    setStartTime(toLocalDateTimeValue(now));
+  };
+
+  const handleQuickAutoEnd = () => {
+    const base = parseLocalDateTimeValue(startTime) || new Date();
+    const end = new Date(base.getTime() + (maxSelectedDuration + 10) * 60 * 1000);
+    end.setSeconds(0, 0);
+    if (!startTime) {
+      const startCopy = new Date(base);
+      startCopy.setSeconds(0, 0);
+      setStartTime(toLocalDateTimeValue(startCopy));
+    }
+    setEndTime(toLocalDateTimeValue(end));
+  };
+
+  const handleQuickReleaseAtEnd = () => {
+    if (!endTime) return;
+    setResultReleaseAt(endTime);
+  };
+
   if (!isOpen) return null;
 
   const handleToggleExam = (id: number) => {
@@ -197,6 +244,9 @@ export function CreateSittingModal({
     e.preventDefault();
     if (!name.trim()) return setError('Vui lòng nhập tên Ca thi.');
     if (selectedExams.length === 0) return setError('Vui lòng chọn ít nhất 1 đề thi.');
+    if (timeValidation.endBeforeStart) {
+      return setError('Hạn chót nộp bài phải sau giờ mở ca thi.');
+    }
 
     try {
       setIsSubmitting(true);
@@ -514,40 +564,196 @@ export function CreateSittingModal({
                 </div>
 
                 {/* Timings */}
-                <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-2.5">
-                  <div className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-                    <Calendar className="h-3.5 w-3.5 text-blue-400" />
-                    Thời gian mở, hạn chót & công bố điểm
+                <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                      <Calendar className="h-3.5 w-3.5 text-blue-400" />
+                      Thời gian mở, hạn chót &amp; công bố điểm
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={handleQuickOpenNow}
+                        className="px-2 py-0.5 rounded-lg border border-blue-500/35 bg-blue-500/15 hover:bg-blue-500/25 text-[10px] font-bold text-blue-300 transition-colors cursor-pointer"
+                      >
+                        Mở ngay
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleQuickAutoEnd}
+                        className="px-2 py-0.5 rounded-lg border border-indigo-500/35 bg-indigo-500/15 hover:bg-indigo-500/25 text-[10px] font-bold text-indigo-300 transition-colors cursor-pointer"
+                        title={`Tự tính hạn chót = Giờ mở + ${maxSelectedDuration}p (đề) + 10p dự phòng`}
+                      >
+                        Hạn chót +{maxSelectedDuration + 10}p
+                      </button>
+                      {endTime && (
+                        <button
+                          type="button"
+                          onClick={handleQuickReleaseAtEnd}
+                          className="px-2 py-0.5 rounded-lg border border-amber-500/35 bg-amber-500/15 hover:bg-amber-500/25 text-[10px] font-bold text-amber-300 transition-colors cursor-pointer"
+                        >
+                          Công bố khi hết giờ
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <div>
-                      <label className="block text-[10px] text-slate-400 mb-1">Giờ mở ca thi</label>
-                      <input
-                        type="datetime-local"
-                        value={startTime}
-                        onChange={(e) => setStartTime(e.target.value)}
-                        className="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-[11px] font-mono text-slate-200 focus:border-blue-500 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] text-slate-400 mb-1">Hạn chót nộp bài</label>
-                      <input
-                        type="datetime-local"
-                        value={endTime}
-                        onChange={(e) => setEndTime(e.target.value)}
-                        className="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-[11px] font-mono text-slate-200 focus:border-blue-500 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] text-amber-300 mb-1">Hẹn giờ công bố điểm</label>
-                      <input
-                        type="datetime-local"
-                        value={resultReleaseAt}
-                        onChange={(e) => setResultReleaseAt(e.target.value)}
-                        className="w-full px-2 py-1.5 bg-slate-950 border border-amber-500/40 rounded-lg text-[11px] font-mono text-amber-200 focus:border-amber-400 focus:outline-none"
-                      />
-                    </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <DateTimePickerField
+                      label="Giờ mở ca thi"
+                      value={startTime}
+                      onChange={setStartTime}
+                      placeholder="Chọn ngày & giờ mở..."
+                      helperText="Để trống = mở ngay khi kích hoạt"
+                      presets={[
+                        {
+                          label: 'Bây giờ',
+                          getValue: () => {
+                            const d = new Date();
+                            d.setSeconds(0, 0);
+                            return toLocalDateTimeValue(d);
+                          },
+                        },
+                        {
+                          label: '+15 phút',
+                          getValue: () => {
+                            const d = new Date(Date.now() + 15 * 60 * 1000);
+                            d.setSeconds(0, 0);
+                            return toLocalDateTimeValue(d);
+                          },
+                        },
+                        {
+                          label: 'Mai 07:30',
+                          getValue: () => {
+                            const d = new Date();
+                            d.setDate(d.getDate() + 1);
+                            d.setHours(7, 30, 0, 0);
+                            return toLocalDateTimeValue(d);
+                          },
+                        },
+                        {
+                          label: 'Mai 13:30',
+                          getValue: () => {
+                            const d = new Date();
+                            d.setDate(d.getDate() + 1);
+                            d.setHours(13, 30, 0, 0);
+                            return toLocalDateTimeValue(d);
+                          },
+                        },
+                      ]}
+                    />
+
+                    <DateTimePickerField
+                      label="Hạn chót nộp bài"
+                      value={endTime}
+                      onChange={setEndTime}
+                      minValue={startTime || undefined}
+                      error={timeValidation.endBeforeStart}
+                      placeholder="Chọn ngày & giờ kết thúc..."
+                      helperText={
+                        timeValidation.diffMinutes !== null && timeValidation.diffMinutes > 0
+                          ? `Khoảng mở: ${timeValidation.diffMinutes} phút`
+                          : 'Để trống = không giới hạn hạn chót'
+                      }
+                      presets={[
+                        {
+                          label: `+${maxSelectedDuration}p (đúng giờ đề)`,
+                          getValue: () => {
+                            const base = parseLocalDateTimeValue(startTime) || new Date();
+                            const d = new Date(base.getTime() + maxSelectedDuration * 60 * 1000);
+                            d.setSeconds(0, 0);
+                            return toLocalDateTimeValue(d);
+                          },
+                        },
+                        {
+                          label: `+${maxSelectedDuration + 10}p (+10p dự phòng)`,
+                          getValue: () => {
+                            const base = parseLocalDateTimeValue(startTime) || new Date();
+                            const d = new Date(base.getTime() + (maxSelectedDuration + 10) * 60 * 1000);
+                            d.setSeconds(0, 0);
+                            return toLocalDateTimeValue(d);
+                          },
+                        },
+                        {
+                          label: '+90 phút',
+                          getValue: () => {
+                            const base = parseLocalDateTimeValue(startTime) || new Date();
+                            const d = new Date(base.getTime() + 90 * 60 * 1000);
+                            d.setSeconds(0, 0);
+                            return toLocalDateTimeValue(d);
+                          },
+                        },
+                        {
+                          label: 'Cuối ngày 23:55',
+                          getValue: () => {
+                            const base = parseLocalDateTimeValue(startTime) || new Date();
+                            base.setHours(23, 55, 0, 0);
+                            return toLocalDateTimeValue(base);
+                          },
+                        },
+                      ]}
+                    />
                   </div>
+
+                  <DateTimePickerField
+                    label="Hẹn giờ công bố điểm"
+                    accent="amber"
+                    value={resultReleaseAt}
+                    onChange={setResultReleaseAt}
+                    minValue={endTime || startTime || undefined}
+                    error={timeValidation.releaseBeforeEnd}
+                    placeholder="Chọn thời điểm công bố điểm (tùy chọn)..."
+                    helperText="Để trống = áp dụng theo cài đặt xem điểm bên phải"
+                    presets={[
+                      ...(endTime
+                        ? [
+                            {
+                              label: 'Ngay khi hết giờ',
+                              getValue: () => endTime,
+                            },
+                            {
+                              label: 'Sau hết giờ 15p',
+                              getValue: () => {
+                                const base = parseLocalDateTimeValue(endTime) || new Date();
+                                return toLocalDateTimeValue(new Date(base.getTime() + 15 * 60 * 1000));
+                              },
+                            },
+                          ]
+                        : []),
+                      {
+                        label: 'Ngày mai 17:00',
+                        getValue: () => {
+                          const d = new Date();
+                          d.setDate(d.getDate() + 1);
+                          d.setHours(17, 0, 0, 0);
+                          return toLocalDateTimeValue(d);
+                        },
+                      },
+                    ]}
+                  />
+
+                  {timeValidation.endBeforeStart && (
+                    <div className="p-2 rounded-xl border border-red-500/40 bg-red-500/10 text-[11px] text-red-300 flex items-center gap-1.5">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-400" />
+                      <span>Hạn chót nộp bài phải sau giờ mở ca thi.</span>
+                    </div>
+                  )}
+                  {!timeValidation.endBeforeStart && timeValidation.windowTooShort && (
+                    <div className="p-2 rounded-xl border border-amber-500/40 bg-amber-500/10 text-[11px] text-amber-200 flex items-center gap-1.5">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                      <span>
+                        Khoảng thời gian mở ({timeValidation.diffMinutes} phút) ngắn hơn thời lượng đề ({maxSelectedDuration} phút).
+                      </span>
+                    </div>
+                  )}
+                  {timeValidation.releaseBeforeEnd && (
+                    <div className="p-2 rounded-xl border border-amber-500/40 bg-amber-500/10 text-[11px] text-amber-200 flex items-center gap-1.5">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                      <span>
+                        Giờ công bố điểm đang sớm hơn hạn chót nộp bài (có thể lộ điểm trước khi hết giờ).
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -696,7 +902,7 @@ export function CreateSittingModal({
             <button
               form="createSittingForm"
               type="submit"
-              disabled={isSubmitting || selectedExams.length === 0}
+              disabled={isSubmitting || selectedExams.length === 0 || timeValidation.endBeforeStart}
               className="px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-purple-600 to-indigo-600 rounded-xl hover:from-purple-500 hover:to-indigo-500 disabled:opacity-50 shadow-lg cursor-pointer"
             >
               {isSubmitting ? 'Đang lưu...' : sittingToEdit ? 'Lưu Thay Đổi' : 'Khởi tạo Ca Thi'}
