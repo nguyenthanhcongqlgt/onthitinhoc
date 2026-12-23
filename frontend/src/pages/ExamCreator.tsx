@@ -43,6 +43,8 @@ import {
   Code,
   Bot,
   Zap,
+  ChevronDown,
+  ChevronUp,
   X,
   Trophy,
   GraduationCap,
@@ -673,6 +675,11 @@ export const ExamCreator: React.FC = () => {
   const isLoadedEdit = useRef<boolean>(false);
   const [activeQuestionIndex, setActiveQuestionIndex] = useState<number | null>(null);
   const [expandedExplanations, setExpandedExplanations] = useState<{ [qIdx: number]: boolean }>({});
+  // Compact editor UX: collapse top config panel automatically on smaller laptop viewports
+  const [isConfigCollapsed, setIsConfigCollapsed] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerHeight < 920 : false
+  );
+  const [showImageTip, setShowImageTip] = useState<boolean>(true);
 
   // Real-time Exam Quality Diagnostics
   const validationSummary = React.useMemo(() => {
@@ -3179,19 +3186,47 @@ export const ExamCreator: React.FC = () => {
               : 'lg:col-span-6 xl:col-span-6'
           } h-full flex flex-col overflow-hidden min-h-0 space-y-2.5`}
         >
-          {/* Exam Metadata & Scoring Card */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-950 p-3 space-y-2.5 shadow-lg shrink-0">
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-xs uppercase tracking-wider text-slate-300 flex items-center gap-2">
-                <Layers className="h-4 w-4 text-blue-400" />
-                Cấu hình Thông tin & Điểm Đề thi
-              </h3>
-              <span className="text-xs font-bold text-emerald-400 bg-emerald-950/60 border border-emerald-800/60 px-2.5 py-0.5 rounded-lg">
-                Tổng điểm: {totalPoints}đ
-              </span>
+          {/* Exam Metadata & Scoring Card (Collapsible to maximize editor space) */}
+          <div className="rounded-2xl border border-slate-800 bg-slate-950 p-2.5 sm:p-3 space-y-2 shadow-lg shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setIsConfigCollapsed((prev) => !prev)}
+                className="font-bold text-xs uppercase tracking-wider text-slate-300 hover:text-white flex items-center gap-1.5 cursor-pointer"
+                title={isConfigCollapsed ? 'Mở rộng cấu hình thông tin & điểm đề thi' : 'Thu gọn để mở rộng khung soạn thảo đề'}
+              >
+                <Layers className="h-4 w-4 text-blue-400 shrink-0" />
+                <span>Cấu hình Thông tin &amp; Điểm</span>
+                {isConfigCollapsed ? (
+                  <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                ) : (
+                  <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+                )}
+              </button>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                {isConfigCollapsed && (
+                  <span className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 font-medium max-w-[260px] truncate">
+                    <span className="font-bold text-indigo-300">{examType === 'TN_THPT' ? 'TN THPT' : 'HSG'}</span>
+                    <span>• {duration}p</span>
+                    <span>• P1:{part1Total}đ / P2:{part2Total}đ</span>
+                  </span>
+                )}
+                <span className="text-[11px] font-bold text-emerald-400 bg-emerald-950/60 border border-emerald-800/60 px-2 py-0.5 rounded-lg whitespace-nowrap">
+                  Tổng: {totalPoints}đ
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsConfigCollapsed((prev) => !prev)}
+                  className="text-[10.5px] font-semibold px-2 py-0.5 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 cursor-pointer whitespace-nowrap"
+                >
+                  {isConfigCollapsed ? 'Mở rộng' : 'Thu gọn'}
+                </button>
+              </div>
             </div>
 
-            <div className="space-y-2 text-xs">
+            {!isConfigCollapsed && (
+            <div className="space-y-2 text-xs pt-0.5">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-slate-400 font-semibold mb-1">Phân loại Đề thi *</label>
@@ -3381,41 +3416,41 @@ export const ExamCreator: React.FC = () => {
                 </div>
               </div>
             </div>
+            )}
           </div>
 
           {/* Input Method Tabs & Textarea */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-950 p-3.5 space-y-2.5 flex-1 flex flex-col shadow-lg overflow-hidden min-h-0">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5 shrink-0">
-              <div className="flex gap-2 text-xs font-semibold">
+          <div className="rounded-2xl border border-slate-800 bg-slate-950 p-2.5 sm:p-3 space-y-2 flex-1 flex flex-col shadow-lg overflow-hidden min-h-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2 shrink-0">
+              <div className="flex gap-1.5 text-[11px] font-semibold shrink-0">
                 <button
                   type="button"
                   onClick={() => handleSwitchTab('paste')}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
                     inputMode === 'paste'
                       ? 'bg-blue-600 text-white font-bold shadow-md'
                       : 'bg-slate-900 text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  <ClipboardPaste className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Dán văn bản nhanh</span>
+                  <ClipboardPaste className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Dán văn bản</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSwitchTab('form')}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
                     inputMode === 'form'
                       ? 'bg-blue-600 text-white font-bold shadow-md'
                       : 'bg-slate-900 text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Thêm từng câu thủ công</span>
+                  <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Thêm thủ công</span>
                 </button>
               </div>
 
               {inputMode === 'paste' && (
-                <div className="flex items-center gap-2 flex-wrap">
-                  {/* Upload Word .docx Button */}
+                <div className="flex items-center gap-1.5 flex-wrap">
                   {/* Upload Word / PDF Button */}
                   <input
                     type="file"
@@ -3428,11 +3463,11 @@ export const ExamCreator: React.FC = () => {
                     type="button"
                     onClick={() => docxFileInputRef.current?.click()}
                     disabled={isUploadingDocx}
-                    className="text-[11px] font-bold text-white flex items-center gap-1.5 bg-blue-700 hover:bg-blue-600 border border-blue-400/50 px-3 py-1 rounded-lg transition-all shadow-md hover:shadow-blue-500/25 disabled:opacity-50 cursor-pointer"
+                    className="text-[10.5px] font-bold text-white flex items-center gap-1 bg-blue-700 hover:bg-blue-600 border border-blue-400/50 px-2.5 py-1 rounded-lg transition-all shadow-sm disabled:opacity-50 cursor-pointer whitespace-nowrap"
                     title="Tải lên file Word (.docx) hoặc PDF (.pdf) để tự động trích xuất toàn bộ câu hỏi, đáp án và 100% HÌNH ẢNH bên trong"
                   >
-                    <Upload className={`h-3.5 w-3.5 text-blue-200 ${isUploadingDocx ? 'animate-pulse' : ''}`} aria-hidden="true" />
-                    <span>{isUploadingDocx ? 'Đang đọc file...' : 'Tải file Word / PDF'}</span>
+                    <Upload className={`h-3 w-3 text-blue-200 shrink-0 ${isUploadingDocx ? 'animate-pulse' : ''}`} aria-hidden="true" />
+                    <span>{isUploadingDocx ? 'Đang đọc...' : 'Word / PDF'}</span>
                   </button>
 
                   {/* AI Auto Solve Button */}
@@ -3440,11 +3475,11 @@ export const ExamCreator: React.FC = () => {
                     type="button"
                     onClick={handleStartAISolve}
                     disabled={isAISolving || questions.length === 0}
-                    className="text-[11px] font-bold text-white flex items-center gap-1.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:from-indigo-500 hover:to-pink-500 px-3 py-1 rounded-lg transition-all shadow-md hover:shadow-indigo-500/25 disabled:opacity-50 border border-indigo-400/30 ring-1 ring-white/20 cursor-pointer"
+                    className="text-[10.5px] font-bold text-white flex items-center gap-1 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:from-indigo-500 hover:to-pink-500 px-2.5 py-1 rounded-lg transition-all shadow-sm disabled:opacity-50 border border-indigo-400/30 cursor-pointer whitespace-nowrap"
                     title="Tự động phân tích thuật toán, giải bài và chọn đáp án chính xác bằng AI (Gemini, ChatGPT, DeepSeek, Claude, Grok)"
                   >
-                    <Sparkles className={`h-3.5 w-3.5 text-yellow-300 ${isAISolving ? 'animate-spin' : ''}`} aria-hidden="true" />
-                    <span>{isAISolving ? 'AI Đang giải bài...' : 'AI Giải đề & Điền đáp án'}</span>
+                    <Sparkles className={`h-3 w-3 text-yellow-300 shrink-0 ${isAISolving ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    <span>{isAISolving ? 'Đang giải...' : 'AI Giải đề'}</span>
                   </button>
 
                   <input
@@ -3459,20 +3494,20 @@ export const ExamCreator: React.FC = () => {
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={isUploadingImage}
-                    className="text-[11px] font-bold text-amber-400 hover:text-amber-300 flex items-center gap-1 bg-amber-950/60 border border-amber-800/60 px-2.5 py-1 rounded-lg transition-all disabled:opacity-50 cursor-pointer"
+                    className="text-[10.5px] font-bold text-amber-400 hover:text-amber-300 flex items-center gap-1 bg-amber-950/60 border border-amber-800/60 px-2 py-1 rounded-lg transition-all disabled:opacity-50 cursor-pointer whitespace-nowrap"
                     title="Chèn hoặc tải lên hình ảnh từ máy tính (hoặc nhấn Ctrl+V trực tiếp)"
                   >
-                    <ImageIcon className={`h-3 w-3 ${isUploadingImage ? 'animate-spin' : ''}`} aria-hidden="true" />
-                    <span>{isUploadingImage ? 'Đang tải...' : 'Chèn ảnh'}</span>
+                    <ImageIcon className={`h-3 w-3 shrink-0 ${isUploadingImage ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    <span>{isUploadingImage ? 'Đang tải...' : 'Ảnh'}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => handleLiveParse(rawText)}
-                    className="text-[11px] font-bold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 bg-emerald-950/60 border border-emerald-800/60 px-2.5 py-1 rounded-lg transition-all"
+                    className="text-[10.5px] font-bold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 bg-emerald-950/60 border border-emerald-800/60 px-2 py-1 rounded-lg transition-all cursor-pointer whitespace-nowrap"
                     title="Cập nhật lại xem trước"
                   >
-                    <RefreshCw className={`h-3 w-3 ${isParsing ? 'animate-spin' : ''}`} />
+                    <RefreshCw className={`h-3 w-3 shrink-0 ${isParsing ? 'animate-spin' : ''}`} />
                     <span>Xem lại</span>
                   </button>
 
@@ -3482,11 +3517,11 @@ export const ExamCreator: React.FC = () => {
                       setRawText(NINHBINH_HSG_TEMPLATE);
                       handleLiveParse(NINHBINH_HSG_TEMPLATE);
                     }}
-                    className="text-[11px] font-bold text-amber-300 hover:text-white flex items-center gap-1 bg-amber-950/80 border border-amber-600/70 px-2.5 py-1 rounded-lg transition-all shadow-sm"
+                    className="text-[10.5px] font-bold text-amber-300 hover:text-white flex items-center gap-1 bg-amber-950/80 border border-amber-600/70 px-2 py-1 rounded-lg transition-all shadow-sm cursor-pointer whitespace-nowrap"
                     title="Nạp mẫu đề thi HSG Tỉnh Ninh Bình (30 câu P1 + 7 câu P2 • Thang 20đ)"
                   >
-                    <Sparkles className="h-3 w-3 text-amber-400" />
-                    <span>🏆 Mẫu HSG Ninh Bình (20đ)</span>
+                    <Sparkles className="h-3 w-3 text-amber-400 shrink-0" />
+                    <span>Mẫu HSG</span>
                   </button>
 
                   <button
@@ -3495,11 +3530,11 @@ export const ExamCreator: React.FC = () => {
                       setRawText(BGD_GRADUATION_TEMPLATE);
                       handleLiveParse(BGD_GRADUATION_TEMPLATE);
                     }}
-                    className="text-[11px] font-bold text-sky-300 hover:text-white flex items-center gap-1 bg-sky-950/80 border border-sky-600/70 px-2.5 py-1 rounded-lg transition-all shadow-sm"
+                    className="text-[10.5px] font-bold text-sky-300 hover:text-white flex items-center gap-1 bg-sky-950/80 border border-sky-600/70 px-2 py-1 rounded-lg transition-all shadow-sm cursor-pointer whitespace-nowrap"
                     title="Nạp mẫu đề thi Tốt nghiệp THPT Bộ GD&ĐT (24 câu P1 + 6 câu P2 • Thang 10đ)"
                   >
-                    <Sparkles className="h-3 w-3 text-sky-400" />
-                    <span>🎓 Mẫu Tốt nghiệp (10đ)</span>
+                    <Sparkles className="h-3 w-3 text-sky-400 shrink-0" />
+                    <span>Mẫu TN</span>
                   </button>
                 </div>
               )}
@@ -3507,123 +3542,143 @@ export const ExamCreator: React.FC = () => {
 
             {/* Paste Mode Textarea */}
             {inputMode === 'paste' ? (
-              <div className="flex-1 flex flex-col space-y-2 min-h-0 overflow-hidden">
-                {/* Word & PDF Image Guidance Alert */}
-                <div className="px-3 py-2 rounded-xl bg-slate-900/90 border border-blue-500/30 text-[11px] text-slate-300 flex items-start gap-2 shrink-0">
-                  <Lightbulb className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-                  <div className="leading-relaxed">
-                    <span className="font-semibold text-blue-300">Mẹo giữ trọn vẹn hình ảnh từ Word & PDF:</span>{' '}
-                    <span>
-                      Khi copy-paste văn bản từ Word/PDF, trình duyệt không tự lấy được ảnh do bảo mật. Thầy/cô hãy bấm nút{' '}
-                      <button
-                        type="button"
-                        onClick={() => docxFileInputRef.current?.click()}
-                        className="text-amber-300 font-bold underline hover:text-amber-200 inline-flex items-center gap-0.5 cursor-pointer"
-                      >
-                        📥 Tải file Word / PDF
-                      </button>{' '}
-                      ở trên để hệ thống tự động bóc tách 100% hình ảnh, hoặc chụp/sao chép ảnh ➔ Nhấn <strong>Ctrl+V</strong> vào ô soạn thảo!
-                    </span>
+              <div className="flex-1 flex flex-col space-y-1.5 min-h-0 overflow-hidden">
+                {/* Compact Dismissible Tip */}
+                {showImageTip && (
+                  <div className="px-2.5 py-1 rounded-lg bg-slate-900/90 border border-blue-500/25 text-[10.5px] text-slate-300 flex items-center justify-between gap-2 shrink-0">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Lightbulb className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                      <span className="truncate">
+                        Giữ ảnh 100%: dùng{' '}
+                        <button
+                          type="button"
+                          onClick={() => docxFileInputRef.current?.click()}
+                          className="text-amber-300 font-bold underline hover:text-amber-200 cursor-pointer"
+                        >
+                          Word / PDF
+                        </button>{' '}
+                        hoặc dán ảnh trực tiếp bằng <strong>Ctrl+V</strong>.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowImageTip(false)}
+                      className="text-slate-400 hover:text-white p-0.5 rounded cursor-pointer shrink-0"
+                      title="Ẩn mẹo này"
+                      aria-label="Ẩn mẹo này"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="text-[10.5px] text-slate-400 flex items-center justify-between gap-2 shrink-0">
+                  <span className="truncate">Tự nhận diện code &amp; dán ảnh (Ctrl+V)</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {isParsing ? (
+                      <span className="text-blue-400 font-semibold animate-pulse flex items-center gap-1">
+                        <RefreshCw className="h-3 w-3 animate-spin" /> Đang bóc tách...
+                      </span>
+                    ) : (
+                      <span className="text-emerald-400 font-semibold">✓ {questions.length} câu</span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setWorkspaceLayout((prev) => (prev === 'editor' ? 'split' : 'editor'))}
+                      className="text-[10px] font-semibold px-1.5 py-0.5 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 cursor-pointer whitespace-nowrap"
+                      title={workspaceLayout === 'editor' ? 'Quay lại chế độ chia đôi' : 'Phóng to toàn màn hình khung soạn thảo'}
+                    >
+                      {workspaceLayout === 'editor' ? 'Chia đôi' : 'Phóng to'}
+                    </button>
                   </div>
                 </div>
 
-                <div className="text-[11px] text-slate-400 flex items-center justify-between shrink-0">
-                  <span>Tự động nhận diện code & <strong>hỗ trợ dán ảnh chụp màn hình (Ctrl+V)</strong></span>
-                  {isParsing ? (
-                    <span className="text-blue-400 font-semibold animate-pulse flex items-center gap-1">
-                      <RefreshCw className="h-3 w-3 animate-spin" /> Đang bóc tách...
-                    </span>
-                  ) : (
-                    <span className="text-emerald-400 font-semibold">✓ Đã cập nhật ({questions.length} câu)</span>
-                  )}
-                </div>
-
                 {errorMsg && (
-                  <div className="p-2.5 rounded-xl bg-red-950/60 border border-red-800 text-red-300 text-xs flex items-center gap-2 shrink-0">
-                    <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
+                  <div className="p-2 rounded-xl bg-red-950/60 border border-red-800 text-red-300 text-[11px] flex items-center gap-2 shrink-0">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-400" />
                     <span>{errorMsg}</span>
                   </div>
                 )}
 
-                {/* Quick Code & Formula Toolbar */}
-                <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-xl bg-slate-900 border border-slate-800 shrink-0 text-xs shadow-inner">
-                  <span className="text-[11px] font-bold text-slate-400 mr-1 flex items-center gap-1">
-                    <Code className="h-3.5 w-3.5 text-blue-400" /> Bọc mã:
+                {/* Compact Single-Row Code & Formula Toolbar */}
+                <div className="flex items-center gap-1 p-1.5 rounded-xl bg-slate-900 border border-slate-800 shrink-0 text-[10.5px] shadow-inner overflow-x-auto">
+                  <span className="text-[10px] font-bold text-slate-400 mr-0.5 flex items-center gap-1 shrink-0 whitespace-nowrap">
+                    <Code className="h-3 w-3 text-blue-400" /> Mã:
                   </span>
 
                   <button
                     type="button"
                     onClick={() => wrapSelectedTextWithCode('python')}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-950/70 border border-emerald-700/60 text-emerald-300 hover:bg-emerald-900 hover:text-emerald-200 font-bold text-[11px] transition-all shadow-sm"
+                    className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-950/70 border border-emerald-700/60 text-emerald-300 hover:bg-emerald-900 hover:text-emerald-200 font-bold text-[10.5px] transition-all shrink-0 whitespace-nowrap cursor-pointer"
                     title="Bôi đen đoạn mã và bấm để đánh dấu là code Python (```python)"
                   >
-                    <span>🐍 Python</span>
+                    <span>Python</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => wrapSelectedTextWithCode('cpp')}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-950/70 border border-sky-700/60 text-sky-300 hover:bg-sky-900 hover:text-sky-200 font-bold text-[11px] transition-all shadow-sm"
+                    className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-950/70 border border-sky-700/60 text-sky-300 hover:bg-sky-900 hover:text-sky-200 font-bold text-[10.5px] transition-all shrink-0 whitespace-nowrap cursor-pointer"
                     title="Bôi đen đoạn mã và bấm để đánh dấu là code C++ (```cpp)"
                   >
-                    <span>⚡ C++</span>
+                    <span>C++</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => wrapSelectedTextWithCode('sql')}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-950/70 border border-amber-700/60 text-amber-300 hover:bg-amber-900 hover:text-amber-200 font-bold text-[11px] transition-all shadow-sm"
+                    className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-950/70 border border-amber-700/60 text-amber-300 hover:bg-amber-900 hover:text-amber-200 font-bold text-[10.5px] transition-all shrink-0 whitespace-nowrap cursor-pointer"
                     title="Bôi đen đoạn mã và bấm để đánh dấu là câu lệnh SQL (```sql)"
                   >
-                    <span>🗄️ SQL</span>
+                    <span>SQL</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => wrapSelectedTextWithCode('html')}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-950/70 border border-purple-700/60 text-purple-300 hover:bg-purple-900 hover:text-purple-200 font-bold text-[11px] transition-all shadow-sm"
+                    className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-950/70 border border-purple-700/60 text-purple-300 hover:bg-purple-900 hover:text-purple-200 font-bold text-[10.5px] transition-all shrink-0 whitespace-nowrap cursor-pointer"
                     title="Bôi đen đoạn mã và bấm để đánh dấu là mã HTML (```html)"
                   >
-                    <span>🌐 HTML</span>
+                    <span>HTML</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => wrapSelectedTextWithCode('css')}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-pink-950/70 border border-pink-700/60 text-pink-300 hover:bg-pink-900 hover:text-pink-200 font-bold text-[11px] transition-all shadow-sm"
+                    className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-pink-950/70 border border-pink-700/60 text-pink-300 hover:bg-pink-900 hover:text-pink-200 font-bold text-[10.5px] transition-all shrink-0 whitespace-nowrap cursor-pointer"
                     title="Bôi đen đoạn mã và bấm để đánh dấu là mã CSS (```css)"
                   >
-                    <span>🎨 CSS</span>
+                    <span>CSS</span>
                   </button>
 
-                  <div className="h-4 w-px bg-slate-700 mx-1"></div>
+                  <div className="h-3.5 w-px bg-slate-700 mx-0.5 shrink-0"></div>
 
                   <button
                     type="button"
                     onClick={() => wrapSelectedTextWithCode('math')}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-950/70 border border-indigo-700/60 text-indigo-300 hover:bg-indigo-900 hover:text-indigo-200 font-bold text-[11px] transition-all shadow-sm"
+                    className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-950/70 border border-indigo-700/60 text-indigo-300 hover:bg-indigo-900 hover:text-indigo-200 font-bold text-[10.5px] transition-all shrink-0 whitespace-nowrap cursor-pointer"
                     title="Bôi đen và bọc công thức Toán học $...$"
                   >
-                    <span>💲 KaTeX</span>
+                    <span>KaTeX</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => wrapSelectedTextWithCode('explanation')}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-yellow-950/70 border border-yellow-700/60 text-yellow-300 hover:bg-yellow-900 hover:text-yellow-200 font-bold text-[11px] transition-all shadow-sm"
+                    className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-yellow-950/70 border border-yellow-700/60 text-yellow-300 hover:bg-yellow-900 hover:text-yellow-200 font-bold text-[10.5px] transition-all shrink-0 whitespace-nowrap cursor-pointer"
                     title="Thêm thẻ [LOI_GIAI] hướng dẫn giải chi tiết"
                   >
-                    <span>💡 Lời giải</span>
+                    <span>Lời giải</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setShowBankPickerModal(true)}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600/80 border border-indigo-500/60 text-white hover:bg-indigo-500 font-bold text-[11px] transition-all shadow-sm ml-auto"
+                    className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-600/80 border border-indigo-500/60 text-white hover:bg-indigo-500 font-bold text-[10.5px] transition-all shrink-0 whitespace-nowrap ml-auto cursor-pointer"
                     title="Chọn câu hỏi từ thư viện cá nhân hoặc công khai"
                   >
-                    <Layers size={12} />
-                    <span>Thư Viện Câu Hỏi</span>
+                    <Layers size={11} />
+                    <span>Thư viện</span>
                   </button>
                 </div>
 
@@ -3635,7 +3690,7 @@ export const ExamCreator: React.FC = () => {
                   onClick={handleTextareaCursorChange}
                   onKeyUp={handleTextareaCursorChange}
                   onSelect={handleTextareaCursorChange}
-                  className="w-full flex-1 rounded-xl border border-slate-700 bg-slate-900 p-3.5 font-mono text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none leading-relaxed resize-none h-full overflow-y-auto min-h-0"
+                  className="w-full flex-1 rounded-xl border border-slate-700 bg-slate-900 p-3 font-mono text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none leading-relaxed resize-none overflow-y-auto min-h-[240px]"
                   placeholder="Dán nội dung đề thi hoặc dán ảnh chụp (Ctrl+V) vào đây..."
                 />
               </div>
