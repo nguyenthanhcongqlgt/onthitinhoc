@@ -1214,6 +1214,7 @@ class DocxExamParser:
         lines = exam_body.split('\n')
         current_section = 'PART_I'
         current_branch = 'COMMON'
+        in_explanation = False
 
         section_lines = {
             ('PART_I', 'COMMON'): [],
@@ -1222,31 +1223,126 @@ class DocxExamParser:
             ('PART_II', 'ICT'): []
         }
 
+        question_start_re = re.compile(r'^\s*(?:\[CAU\s*\d*\]|[Cc][âa]u\s+\d+[:\.]|\[CAU\])', re.IGNORECASE)
+        explanation_start_re = re.compile(
+            r'^\s*(?:\[HUONG_DAN\]|\[GIAI_THICH\]|\[LOI_GIAI\]|Hướng\s*dẫn\s*giải\s*[:\.]|Lời\s*giải\s*[:\.])',
+            re.IGNORECASE
+        )
+        # Non-header prose lines that frequently mention "CS", "ICT", "Khoa học máy tính", "Tin học ứng dụng"
+        prose_skip_re = re.compile(
+            r'^\s*(?:Chọn\s+[A-Da-d][\.\:\)\s]|Đáp\s*án\s*[:\.]|Thí\s*sinh\s+|[-•+–—]\s|->|=>|\*[a-dA-D][\.\:\)])',
+            re.IGNORECASE
+        )
+        # Strict structural header patterns for Part II branches
+        explicit_p1_re = re.compile(r'\[PHAN_I\]|^\s*(?:PHẦN|PHAN)\s*(?:1|I)\b', re.IGNORECASE)
+        explicit_p2_re = re.compile(r'\[PHAN_II\]|^\s*(?:PHẦN|PHAN)\s*(?:2|II)\b', re.IGNORECASE)
+        p2_cs_tag_re = re.compile(r'\[PHAN_II_CS\]|\[PHAN_II_CHUYEN_DE_1\]|^\s*\[CS\]\s*$', re.IGNORECASE)
+        p2_ict_tag_re = re.compile(r'\[PHAN_II_ICT\]|\[PHAN_II_CHUYEN_DE_2\]|^\s*\[ICT\]\s*$', re.IGNORECASE)
+        p2_common_tag_re = re.compile(r'\[PHAN_II_CHUNG\]', re.IGNORECASE)
+
+        p2_cs_heading_re = re.compile(
+            r'^\s*(?:'
+            r'[BC12]\d?\.\s*(?:Phần\s*riêng|Chuyên\s*đề|Định\s*hướng|Mục)?\s*(?:[-–—:]\s*)?(?:Định\s*hướng\s*)?(?:Khoa\s*học\s*máy\s*tính|\bCS\b)'
+            r'|(?:Phần\s*riêng|Chuyên\s*đề|Định\s*hướng|Mục)\s*(?:[-–—:]\s*)?(?:Định\s*hướng\s*)?(?:Khoa\s*học\s*máy\s*tính|\bCS\b)'
+            r'|Khoa\s*học\s*máy\s*tính\s*(?:\(|:|[-–—]|$)'
+            r')',
+            re.IGNORECASE
+        )
+        p2_ict_heading_re = re.compile(
+            r'^\s*(?:'
+            r'[BC12]\d?\.\s*(?:Phần\s*riêng|Chuyên\s*đề|Định\s*hướng|Mục)?\s*(?:[-–—:]\s*)?(?:Định\s*hướng\s*)?(?:Tin\s*học\s*ứng\s*dụng|\bICT\b)'
+            r'|(?:Phần\s*riêng|Chuyên\s*đề|Định\s*hướng|Mục)\s*(?:[-–—:]\s*)?(?:Định\s*hướng\s*)?(?:Tin\s*học\s*ứng\s*dụng|\bICT\b)'
+            r'|Tin\s*học\s*ứng\s*dụng\s*(?:\(|:|[-–—]|$)'
+            r')',
+            re.IGNORECASE
+        )
+        p2_common_heading_re = re.compile(
+            r'^\s*(?:'
+            r'MỤC\s*A\b'
+            r'|[A-C1-3]\d?\.\s*Phần\s*chung\b'
+            r'|Phần\s*chung\s*(?:cho\s*tất\s*cả|\(|:|[-–—]|$)'
+            r')',
+            re.IGNORECASE
+        )
+        # Catch generic Word headings like "B. Phần riêng...", "B. Đúng / Sai...", "B. Câu hỏi..." right after Part I Q30
+        generic_section_heading_re = re.compile(
+            r'^\s*[A-C]\d?\.\s*(?:Phần\s*(?:chung|riêng|tự\s*luận)|Định\s*hướng|Chuyên\s*đề|Câu\s*hỏi\s*(?:trắc\s*nghiệm|đúng|tự\s*luận)|Đúng\s*/\s*Sai|Tự\s*luận)\b',
+            re.IGNORECASE
+        )
+
         for line in lines:
             line_str = line.strip()
-            if not line_str: continue
+            if not line_str:
+                continue
 
-            # Section Header Detection (Azota format: "Phần 1. TRẮC NGHIỆM", "PHẦN II. Câu trắc nghiệm đúng sai...", "A. Phần chung...", "B. Phần riêng CS...", "C. Phần riêng ICT...")
-            if not re.search(r'^\s*Câu\s*\d+', line_str, re.IGNORECASE):
-                if re.search(r'\[PHAN_I\]|^\s*(?:PHẦN|PHAN)\s*(?:1|I)\b', line_str, re.IGNORECASE) and not re.search(r'PHẦN\s*II', line_str, re.IGNORECASE):
-                    current_section = 'PART_I'
-                    current_branch = 'COMMON'
-                    continue
-                elif re.search(r'\[PHAN_II_CS\]|\[PHAN_II_CHUYEN_DE_1\]|\[CS\]|^\s*(?:[A-C1-3]\.\s*)?(?:Chuyên\s*đề\s*Khoa\s*học\s*máy\s*tính|Khoa\s*học\s*máy\s*tính|.*(?:Khoa\s*học\s*máy\s*tính|định\s*hướng\s*CS|\bCS\b))', line_str, re.IGNORECASE):
-                    current_section = 'PART_II'
-                    current_branch = 'CS'
-                    continue
-                elif re.search(r'\[PHAN_II_ICT\]|\[PHAN_II_CHUYEN_DE_2\]|\[ICT\]|^\s*(?:[A-C1-3]\.\s*)?(?:Chuyên\s*đề\s*Tin\s*học\s*ứng\s*dụng|Tin\s*học\s*ứng\s*dụng|.*(?:Tin\s*học\s*ứng\s*dụng|định\s*hướng\s*ICT|\bICT\b))', line_str, re.IGNORECASE):
-                    current_section = 'PART_II'
-                    current_branch = 'ICT'
-                    continue
-                elif re.search(r'\[PHAN_II_CHUNG\]|^\s*(?:MỤC\s*A\b|[A-C1-3]\.\s*Phần\s*chung|Phần\s*chung\s*cho\s*tất\s*cả)', line_str, re.IGNORECASE):
-                    current_section = 'PART_II'
-                    current_branch = 'COMMON'
-                    continue
-                elif re.search(r'\[PHAN_II\]|^\s*(?:PHẦN|PHAN)\s*(?:2|II)\b', line_str, re.IGNORECASE):
-                    current_section = 'PART_II'
-                    current_branch = 'COMMON'
+            is_q_start = bool(question_start_re.match(line_str))
+            if is_q_start:
+                in_explanation = False
+                section_lines[(current_section, current_branch)].append(line)
+                continue
+
+            if explanation_start_re.match(line_str):
+                in_explanation = True
+                section_lines[(current_section, current_branch)].append(line)
+                continue
+
+            # Explicit top-level section headers always switch (even after an explanation block)
+            if explicit_p1_re.search(line_str) and not explicit_p2_re.search(line_str):
+                current_section = 'PART_I'
+                current_branch = 'COMMON'
+                in_explanation = False
+                continue
+            if p2_cs_tag_re.search(line_str):
+                current_section = 'PART_II'
+                current_branch = 'CS'
+                in_explanation = False
+                continue
+            if p2_ict_tag_re.search(line_str):
+                current_section = 'PART_II'
+                current_branch = 'ICT'
+                in_explanation = False
+                continue
+            if p2_common_tag_re.search(line_str):
+                current_section = 'PART_II'
+                current_branch = 'COMMON'
+                in_explanation = False
+                continue
+            if explicit_p2_re.search(line_str):
+                current_section = 'PART_II'
+                current_branch = 'COMMON'
+                in_explanation = False
+                continue
+
+            # Guard: Never switch branch on prose/explanation lines (e.g. "Chọn B. (SGK Tin học 11 CS KNTT - Đệ quy)")
+            # Sub-branch headings (A. Phần chung, B1. CS, B2. ICT, B. Phần riêng...) can switch ONLY if:
+            #   - we are already inside PART_II (even right after an explanation line), OR
+            #   - the line is an unambiguous structural heading (not prose, not inside explanation)
+            if not prose_skip_re.match(line_str):
+                if p2_cs_heading_re.match(line_str) and (current_section == 'PART_II' or not in_explanation):
+                    # Extra safety: avoid switching from PART_I unless it clearly looks like a heading (< 120 chars)
+                    if current_section == 'PART_II' or len(line_str) <= 120:
+                        current_section = 'PART_II'
+                        current_branch = 'CS'
+                        in_explanation = False
+                        continue
+                if p2_ict_heading_re.match(line_str) and (current_section == 'PART_II' or not in_explanation):
+                    if current_section == 'PART_II' or len(line_str) <= 120:
+                        current_section = 'PART_II'
+                        current_branch = 'ICT'
+                        in_explanation = False
+                        continue
+                if p2_common_heading_re.match(line_str) and (current_section == 'PART_II' or not in_explanation):
+                    if current_section == 'PART_II' or len(line_str) <= 120:
+                        current_section = 'PART_II'
+                        current_branch = 'COMMON'
+                        in_explanation = False
+                        continue
+                if current_section == 'PART_I' and generic_section_heading_re.match(line_str) and len(line_str) <= 120:
+                    # Drop stray Word section header after Q30 so it isn't parsed as a 5th option "B."
+                    if re.search(r'Đúng\s*/\s*Sai|Phần\s*(?:chung|riêng)', line_str, re.IGNORECASE):
+                        current_section = 'PART_II'
+                        current_branch = 'COMMON'
+                    in_explanation = False
                     continue
 
             section_lines[(current_section, current_branch)].append(line)
@@ -1696,7 +1792,21 @@ class DocxExamParser:
             # Exclude code dot-access like A.id, object.field, etc.
             opt_regex = p1_opt_regex
 
-            matches = list(opt_regex.finditer(main_block_text))
+            raw_matches = list(opt_regex.finditer(main_block_text))
+            # Guard against stray trailing heading lines like "B. ..." after Câu 30 once A, B, C, D are already complete
+            matches = []
+            seen_labels = set()
+            content_end_limit = len(main_block_text)
+            for m in raw_matches:
+                tok = m.group(1).strip()
+                lbl = re.sub(r'[\*\.\:\)]', '', tok).upper()
+                at_line_start = (m.start() == 0 or main_block_text[m.start() - 1] == '\n')
+                if seen_labels.issuperset({'A', 'B', 'C', 'D'}) and lbl in seen_labels and at_line_start:
+                    content_end_limit = m.start()
+                    break
+                seen_labels.add(lbl)
+                matches.append(m)
+
             if matches:
                 raw_prompt_text = main_block_text[:matches[0].start()].strip()
 
@@ -1706,7 +1816,7 @@ class DocxExamParser:
                     label = re.sub(r'[\*\.\:\)]', '', token).upper()
 
                     start_pos = m.end()
-                    end_pos = matches[i + 1].start() if i + 1 < len(matches) else len(main_block_text)
+                    end_pos = matches[i + 1].start() if i + 1 < len(matches) else content_end_limit
                     content = main_block_text[start_pos:end_pos].strip()
 
                     # Check for explicit "(Đáp án đúng)" or "[DUNG]"
