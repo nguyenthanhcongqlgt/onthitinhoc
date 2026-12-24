@@ -10,6 +10,7 @@ import { sittingsApi, assessmentApi } from '../../services/api';
 import { ConfirmModal } from '../common/ConfirmModal';
 import {
   X,
+  ArrowLeft,
   BarChart3,
   RotateCcw,
   CheckCircle2,
@@ -139,6 +140,17 @@ export const SittingResultsModal: React.FC<SittingResultsModalProps> = ({
     return () => clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, sitting.id]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !confirmState.isOpen && !extraTimeTarget) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, confirmState.isOpen, extraTimeTarget, onClose]);
 
   // Live recalculation of HSG awards across the entire sitting cohort
   const liveComputed = useMemo(() => {
@@ -392,15 +404,30 @@ export const SittingResultsModal: React.FC<SittingResultsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm">
-      <div className="bg-slate-900 border border-slate-800 text-slate-200 rounded-3xl shadow-2xl w-full max-w-7xl max-h-[93vh] flex flex-col overflow-hidden">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[60] flex items-center justify-center p-2 sm:p-4 bg-slate-950/85 backdrop-blur-sm"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-slate-900 border border-slate-800 text-slate-200 rounded-2xl sm:rounded-3xl shadow-2xl w-full max-w-7xl max-h-[94vh] flex flex-col overflow-hidden"
+      >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-900 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-blue-600/20 border border-blue-500/30 text-blue-400">
+        <div className="px-4 sm:px-6 py-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-900 shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-slate-200 hover:text-white px-2.5 py-2 text-xs font-bold transition-colors shrink-0 cursor-pointer"
+              title="Quay về danh sách ca thi (ESC)"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              <span className="hidden sm:inline">Quay về</span>
+            </button>
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-blue-600/20 border border-blue-500/30 text-blue-400 shrink-0">
               <BarChart3 className="h-5 w-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base sm:text-lg font-bold text-white">
                   Giám sát & Bảng điểm Ca thi: {sitting.name}
@@ -459,11 +486,13 @@ export const SittingResultsModal: React.FC<SittingResultsModalProps> = ({
               <RotateCcw className={`h-4 w-4 ${isLoading ? 'animate-spin text-blue-400' : ''}`} />
             </button>
             <button
+              type="button"
               onClick={onClose}
-              className="p-2 hover:bg-slate-800 hover:text-white rounded-xl transition-colors cursor-pointer"
-              title="Đóng"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/15 hover:bg-red-500/25 text-red-200 hover:text-white px-3 py-2 text-xs font-bold transition-colors cursor-pointer shrink-0"
+              title="Đóng cửa sổ giám sát (ESC)"
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4" />
+              <span>Đóng</span>
             </button>
           </div>
         </div>
@@ -896,6 +925,21 @@ export const SittingResultsModal: React.FC<SittingResultsModalProps> = ({
               </tbody>
             </table>
           </div>
+        </div>
+
+        {/* Sticky Footer */}
+        <div className="px-4 sm:px-6 py-2.5 border-t border-slate-800 bg-slate-900 flex items-center justify-between gap-3 shrink-0">
+          <span className="text-[11px] text-slate-400">
+            Nhấn <kbd className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 font-mono text-[10px] text-slate-200">ESC</kbd> hoặc bấm ra ngoài để đóng nhanh
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-white px-4 py-1.5 text-xs font-bold transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Đóng &amp; Quay về
+          </button>
         </div>
       </div>
 
