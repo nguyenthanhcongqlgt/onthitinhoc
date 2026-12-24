@@ -149,14 +149,17 @@ def is_student_eligible_for_sitting(student, sitting) -> Tuple[bool, str]:
         if not in_creator_classroom and creator_school_key and student_school_key != creator_school_key:
             return False, 'Ca thi này chỉ dành cho học sinh thuộc trường tổ chức.'
 
-    assigned_raw = (sitting.assigned_classes or '').strip()
-    if assigned_raw and not _is_open_all_classes(assigned_raw):
-        allowed_cls = [c.strip().lower() for c in assigned_raw.split(',') if c.strip()]
-        s_cls = (student.class_name or '').strip().lower()
-        s_enrolled = {n.strip().lower() for n in student.enrolled_classrooms.values_list('name', flat=True) if n}
-        if (s_cls and s_cls in allowed_cls) or (s_enrolled & set(allowed_cls)):
-            return True, ''
-        return False, f"Ca thi này chỉ dành cho các lớp: {sitting.assigned_classes}. Lớp của bạn là '{student.class_name or 'Chưa phân lớp'}'."
+    # Only enforce class-level filtering when the sitting is explicitly scoped to CLASS.
+    # Prevents stale assigned_classes values from blocking SCHOOL / INTER_SCHOOL participants.
+    if scope == 'CLASS':
+        assigned_raw = (sitting.assigned_classes or '').strip()
+        if assigned_raw and not _is_open_all_classes(assigned_raw):
+            allowed_cls = [c.strip().lower() for c in assigned_raw.split(',') if c.strip()]
+            s_cls = (student.class_name or '').strip().lower()
+            s_enrolled = {n.strip().lower() for n in student.enrolled_classrooms.values_list('name', flat=True) if n}
+            if (s_cls and s_cls in allowed_cls) or (s_enrolled & set(allowed_cls)):
+                return True, ''
+            return False, f"Ca thi này chỉ dành cho các lớp: {sitting.assigned_classes}. Lớp của bạn là '{student.class_name or 'Chưa phân lớp'}'."
 
     return True, ''
 

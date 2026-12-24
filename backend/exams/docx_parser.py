@@ -1337,9 +1337,10 @@ class DocxExamParser:
                         current_branch = 'COMMON'
                         in_explanation = False
                         continue
-                if current_section == 'PART_I' and generic_section_heading_re.match(line_str) and len(line_str) <= 120:
-                    # Drop stray Word section header after Q30 so it isn't parsed as a 5th option "B."
-                    if re.search(r'Đúng\s*/\s*Sai|Phần\s*(?:chung|riêng)', line_str, re.IGNORECASE):
+                if generic_section_heading_re.match(line_str) and len(line_str) <= 120:
+                    # Drop stray Word/template section header (e.g. "B. Phần riêng...") in BOTH Part I and Part II
+                    # so it is never parsed as a 5th option "B." / sub-item "b"
+                    if current_section == 'PART_I' and re.search(r'Đúng\s*/\s*Sai|Phần\s*(?:chung|riêng)', line_str, re.IGNORECASE):
                         current_section = 'PART_II'
                         current_branch = 'COMMON'
                     in_explanation = False
@@ -1846,7 +1847,21 @@ class DocxExamParser:
                 re.MULTILINE | re.IGNORECASE
             )
 
-            matches = list(sub_regex.finditer(main_block_text))
+            raw_matches = list(sub_regex.finditer(main_block_text))
+            # Guard against stray trailing heading lines like "B. Phần riêng..." after sub-item d)
+            matches = []
+            seen_sub_labels = set()
+            sub_end_limit = len(main_block_text)
+            for m in raw_matches:
+                tok = m.group(1).strip()
+                lbl = re.sub(r'[\*\.\:\)]', '', tok).lower()
+                at_line_start = (m.start() == 0 or main_block_text[m.start() - 1] == '\n')
+                if seen_sub_labels.issuperset({'a', 'b', 'c', 'd'}) and lbl in seen_sub_labels and at_line_start:
+                    sub_end_limit = m.start()
+                    break
+                seen_sub_labels.add(lbl)
+                matches.append(m)
+
             if matches:
                 raw_prompt_text = main_block_text[:matches[0].start()].strip()
 
@@ -1857,7 +1872,7 @@ class DocxExamParser:
                     sub_diff = m.group(2) or m.group(3) or difficulty_level
 
                     start_pos = m.end()
-                    end_pos = matches[i + 1].start() if i + 1 < len(matches) else len(main_block_text)
+                    end_pos = matches[i + 1].start() if i + 1 < len(matches) else sub_end_limit
                     content = main_block_text[start_pos:end_pos].strip()
 
                     # Check for explicit [DUNG] / [SAI]

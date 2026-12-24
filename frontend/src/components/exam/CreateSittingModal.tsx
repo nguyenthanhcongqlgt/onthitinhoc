@@ -263,7 +263,7 @@ export function CreateSittingModal({
         password: password.trim(),
         sitting_scope: sittingScope,
         participating_schools: finalSchools,
-        assigned_classes: sittingScope === 'SCHOOL' ? 'Toàn trường' : (assignedClasses.trim() || 'Toàn trường'),
+        assigned_classes: sittingScope === 'CLASS' ? (assignedClasses.trim() || 'Toàn trường') : 'Toàn trường',
         start_time: startTime ? new Date(startTime).toISOString() : null,
         end_time: endTime ? new Date(endTime).toISOString() : null,
         result_release_at: resultReleaseAt ? new Date(resultReleaseAt).toISOString() : null,
