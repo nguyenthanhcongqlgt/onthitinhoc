@@ -323,14 +323,19 @@ class SmartCodeDetector:
     HTML_SIGNATURES = [
         r'<!DOCTYPE\s+html>', r'<\s*html\b', r'<\s*head\b', r'<\s*body\b',
         r'<\s*div\b', r'<\s*span\b', r'<\s*table\b', r'<\s*tr\b', r'<\s*td\b', r'<\s*th\b',
-        r'<\s*h[1-6]\b', r'<\s*p\b', r'<\s*a\s+href=', r'<\s*img\s+src=', r'<\s*script\b',
+        r'<\s*h[1-6]\b', r'<\s*p\b', r'<\s*a\s+href=', r'<\s*img\b', r'<\s*script\b',
         r'<\s*style\b', r'<\s*\/\s*\w+\s*>', r'<\s*video\b', r'<\s*audio\b', r'<\s*form\b',
-        r'<\s*input\b', r'<\s*button\b', r'<\s*link\s+href='
+        r'<\s*input\b', r'<\s*button\b', r'<\s*link\b', r'<\s*meta\b',
+        r'<\s*ol\b', r'<\s*ul\b', r'<\s*li\b', r'<\s*label\b', r'<\s*select\b',
+        r'<\s*option\b', r'<\s*textarea\b', r'<\s*br\s*\/?>', r'<\s*hr\s*\/?>',
+        r'<\s*fieldset\b', r'<\s*legend\b',
+        r'^\s*<\/?[a-z][a-z0-9]*(?:\s+[a-zA-Z_:][a-zA-Z0-9_:\.\-]*(?:\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s"\'=<>`]+))?)*\s*\/?>'
     ]
 
     CSS_SIGNATURES = [
         r'(?:^[a-zA-Z0-9_\-\.#\s,>+~*:]+)\s*\{[\s\S]*?(?:color|margin|padding|background|font|display|width|height|border|text|position|top|left|right|bottom|float|clear|flex|align|justify|opacity|z-index)\s*:',
-        r'^\s*(?:\.[a-zA-Z_-][a-zA-Z0-9_-]*|#[a-zA-Z_-][a-zA-Z0-9_-]*|body\b|html\b|p\b|h[1-6]\b|div\b|table\b|tr\b|td\b|th\b|ul\b|ol\b|li\b|span\b|a\b|img\b|button\b|input\b|form\b|header\b|footer\b|nav\b|section\b|article\b|main\b)\s*\{',
+        r'^\s*(?:\.[a-zA-Z_-][a-zA-Z0-9_-]*|#[a-zA-Z_-][a-zA-Z0-9_-]*|body\b|html\b|p\b|h[1-6]\b|div\b|table\b|tr\b|td\b|th\b|ul\b|ol\b|li\b|span\b|a\b|img\b|button\b|input\b|textarea\b|select\b|label\b|form\b|header\b|footer\b|nav\b|section\b|article\b|main\b)(?:\[[^\]]+\])?\s*\{',
+        r'^\s*(?:[a-zA-Z][a-zA-Z0-9_-]*\[[^\]]+\]|[.#][a-zA-Z_-][a-zA-Z0-9_-]*)(?:\s*,\s*[a-zA-Z0-9_\-\.#\[\]="\']*)*\s*,\s*$',
         r'^\s*[a-zA-Z0-9_\-\.#\s,>+~*:]+:[a-zA-Z_-]+\s*\{',
         r'^\s*@(media|keyframes|import|font-face|supports)\b',
         r'^\s*color\s*:\s*[^;{}]+;?',
@@ -360,7 +365,7 @@ class SmartCodeDetector:
     CPP_START_KEYWORDS = re.compile(r'^\s*(#include\s*<|using\s+namespace|int\s+main|void\s+|int\s+\w+\s*\(|template\s*<|struct\s+|class\s+)')
     PYTHON_START_KEYWORDS = re.compile(r'^\s*(def\s+|import\s+|from\s+\w+\s+import|\w+\s*=\s*\[|for\s+\w+\s+in\s+|print\s*\(|class\s+\w+)')
     SQL_START_KEYWORDS = re.compile(r'^\s*(SELECT\s+|INSERT\s+INTO|UPDATE\s+|DELETE\s+FROM|CREATE\s+TABLE)', re.IGNORECASE)
-    HTML_START_KEYWORDS = re.compile(r'^\s*(<!DOCTYPE\s+html>|<\s*html\b|<\s*div\b|<\s*table\b|<\s*p\b|<\s*style\b)', re.IGNORECASE)
+    HTML_START_KEYWORDS = re.compile(r'^\s*(<!DOCTYPE\s+html>|<\s*html\b|<\s*div\b|<\s*table\b|<\s*p\b|<\s*style\b|<\s*form\b|<\s*ol\b|<\s*ul\b|<\s*img\b)', re.IGNORECASE)
     CSS_START_KEYWORDS = re.compile(r'^\s*(@(?:media|keyframes|import|font-face|supports)|(?:[a-zA-Z0-9_\-\.#\s,>+~*:]+)\s*\{\s*(?:color|margin|padding|background|font|display|width|height|border|text|position|top|left|float)\s*:|(?:\.[a-zA-Z_-]|#[a-zA-Z_-]|body\b|html\b|p\b|h[1-6]\b|div\b|table\b|span\b|a\b|ul\b|li\b)\s*\{)', re.IGNORECASE)
 
     @classmethod
@@ -580,10 +585,13 @@ class DocxExamParser:
         Detects if a docx Run has red font color or red highlight.
         """
         try:
+            def _is_true_red_rgb(r: int, g: int, b: int) -> bool:
+                return r >= 170 and g <= 110 and b <= 110 and (r - max(g, b)) >= 60
+
             # 1. Check font.color.rgb
             if run.font and run.font.color and run.font.color.rgb:
                 rgb = run.font.color.rgb
-                if rgb[0] >= 180 and rgb[1] < 120 and rgb[2] < 120:
+                if _is_true_red_rgb(rgb[0], rgb[1], rgb[2]):
                     return True
 
             # 2. Check XML w:color or highlight
@@ -592,9 +600,15 @@ class DocxExamParser:
                     tag = child.tag.split('}')[-1] if '}' in child.tag else child.tag
                     if tag == 'color':
                         val = child.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val') or child.get('val') or ''
-                        val = val.lower()
-                        if val == 'red' or any(val.startswith(prefix) for prefix in ['ff', 'c0', 'ed', 'e5', 'dc', 'e0', 'ef', 'f8', 'f4', 'eb', 'd3']):
+                        val = val.strip().lstrip('#').lower()
+                        if val == 'red':
                             return True
+                        if len(val) == 6 and re.fullmatch(r'[0-9a-f]{6}', val):
+                            r = int(val[0:2], 16)
+                            g = int(val[2:4], 16)
+                            b = int(val[4:6], 16)
+                            if _is_true_red_rgb(r, g, b):
+                                return True
                     if tag == 'highlight':
                         val = child.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val') or child.get('val') or ''
                         if val.lower() == 'red':
@@ -778,6 +792,38 @@ class DocxExamParser:
                         cell_parts.append(p_t)
                 row_texts.append("\n".join(cell_parts).strip())
             grid.append(row_texts)
+
+        # 0. Check if table is an Option Grid Table (e.g. 1x4, 2x2, 4x1 borderless table for A./B./C./D., or label row + image row)
+        opt_cell_re = re.compile(r'^\s*\*?([A-Da-d])\*?\s*[\.\:\)](?:\s|$)')
+        opt_label_only_re = re.compile(r'^\s*\*?([A-Da-d])\*?\s*[\.\:\)]?\s*$')
+
+        # 0a. Paired image option rows: Row r has labels A. B. C. D., Row r+1 has corresponding images/contents
+        if num_rows == 2 and num_cols >= 2:
+            r0 = [c.strip() for c in grid[0]]
+            r1 = [c.strip() for c in grid[1]]
+            r0_labels = [opt_label_only_re.match(c) for c in r0]
+            if (
+                sum(1 for m in r0_labels if m) >= 2
+                and all(m is not None or not r0[i] for i, m in enumerate(r0_labels))
+                and any('![Hình ảnh](' in c or len(c) > 0 for c in r1)
+            ):
+                paired_lines = []
+                for i in range(min(len(r0), len(r1))):
+                    m = r0_labels[i]
+                    if m:
+                        prefix = r0[i] if re.search(r'[\.\:\)]$', r0[i]) else f"{r0[i]}."
+                        paired_lines.append(f"{prefix} {r1[i]}".strip())
+                if paired_lines:
+                    return paired_lines
+
+        # 0b. General option table (1x4, 2x2, 4x1...) where non-empty cells start with A./B./C./D. (or a)/b)/c)/d))
+        non_empty_cells = [c.strip() for r in grid for c in r if c.strip()]
+        if 2 <= len(non_empty_cells) <= 8:
+            matched_labels = [opt_cell_re.match(c) for c in non_empty_cells]
+            matched_count = sum(1 for m in matched_labels if m)
+            unique_labels = {m.group(1).upper() for m in matched_labels if m}
+            if matched_count >= 2 and len(unique_labels) >= 2 and matched_count == len(non_empty_cells):
+                return [re.sub(r'\s*\n\s*', ' ', c) for c in non_empty_cells]
 
         # 1. Check if table is a Code Comparison Table (e.g. Column 0 = Python, Column 1 = C++)
         col_snippets = []
@@ -1767,14 +1813,18 @@ class DocxExamParser:
 
         # Smart Part-Type Auto-Detection:
         # If a question block has sub-items a) b) c) d) or a)[0,TH] but was default placed in PART_I, auto-promote to PART_II
+        # Also allow options placed inside Markdown table pipes ("| A. ... | *B. ... |")
         p1_opt_regex = re.compile(
-            r'(?:^|(?<=\n)|(?<=\s{2})|(?<=\t))\s*(\*?[A-D]\*?[\.\:\)]|\*?[A-D]\*|\*[A-D])(?=\s|$)',
+            r'(?:^|(?<=\n)|(?<=\s{2})|(?<=\t)|(?<=\|))\s*(\*?[A-D]\*?[\.\:\)]|\*?[A-D]\*|\*[A-D])(?=\s|$)',
             re.MULTILINE | re.IGNORECASE
         )
         p2_sub_regex = re.compile(
-            r'(?:^|(?<=\n)|(?<=\s{2})|(?<=\t))\s*(\*?[a-d]\*?[\.\:\)]|\*?[a-d]\*|\*[a-d])\s*(?:\[\d*\s*,\s*([A-Z]+)\]|\[([A-Z]+)\])?(?=\s|$)',
+            r'(?:^|(?<=\n)|(?<=\s{2})|(?<=\t)|(?<=\|))\s*(\*?[a-d]\*?[\.\:\)]|\*?[a-d]\*|\*[a-d])\s*(?:\[\d*\s*,\s*([A-Z]+)\]|\[([A-Z]+)\])?(?=\s|$)',
             re.MULTILINE | re.IGNORECASE
         )
+
+        # Remove Markdown table separator rows like "| --- | --- |" inside option blocks
+        main_block_text = re.sub(r'(?m)^\s*\|(?:\s*:?-+:?\s*\|)+\s*\n?', '', main_block_text)
 
         p1_peek = list(p1_opt_regex.finditer(main_block_text))
         p2_peek = list(p2_sub_regex.finditer(main_block_text))
@@ -1789,7 +1839,7 @@ class DocxExamParser:
                 point = 0.50
 
         if part_type == 'PART_I':
-            # AZOTA PART I: Scan all options *A. B. C. D., A*. A*) *A) at line start or separated by 2+ spaces / tabs
+            # AZOTA PART I: Scan all options *A. B. C. D., A*. A*) *A) at line start, after 2+ spaces / tabs, or table pipes
             # Exclude code dot-access like A.id, object.field, etc.
             opt_regex = p1_opt_regex
 
@@ -1808,17 +1858,45 @@ class DocxExamParser:
                 seen_labels.add(lbl)
                 matches.append(m)
 
+            # Fallback for PDF / tight Word lines where all 4 options A. B. C. D. share 1 line with single spaces
+            # e.g. "A. III và B. *B. B và III. C. A và III. D. C và III."
+            if len(matches) < 4:
+                single_line_re = re.compile(
+                    r'(?:^|\s)(\*?A\*?[\.\:\)])\s+(?!\*?[A-D]\*?[\.\:\)]\s)(.+?)\s+(\*?B\*?[\.\:\)])\s+(?!\*?[A-D]\*?[\.\:\)]\s)(.+?)\s+(\*?C\*?[\.\:\)])\s+(?!\*?[A-D]\*?[\.\:\)]\s)(.+?)\s+(\*?D\*?[\.\:\)])\s+(?!\*?[A-D]\*?[\.\:\)]\s)(.+?)\s*$',
+                    re.MULTILINE
+                )
+                offset = 0
+                for line in main_block_text.splitlines(keepends=True):
+                    slm = single_line_re.match(line.rstrip('\r\n'))
+                    if slm:
+                        # Build synthetic matches pointing at exact positions in main_block_text
+                        matches = []
+                        content_end_limit = offset + len(line.rstrip('\r\n'))
+                        for g_idx in (1, 3, 5, 7):
+                            tok_s = offset + slm.start(g_idx)
+                            tok_e = offset + slm.end(g_idx)
+                            matches.append((tok_s, tok_e, slm.group(g_idx)))
+                        break
+                    offset += len(line)
+
             if matches:
-                raw_prompt_text = main_block_text[:matches[0].start()].strip()
+                first_start = matches[0][0] if isinstance(matches[0], tuple) else matches[0].start()
+                raw_prompt_text = main_block_text[:first_start].strip()
 
                 for i, m in enumerate(matches):
-                    token = m.group(1).strip()
+                    if isinstance(m, tuple):
+                        m_start, m_end, token = m
+                        next_start = matches[i + 1][0] if i + 1 < len(matches) else content_end_limit
+                    else:
+                        m_start, m_end, token = m.start(), m.end(), m.group(1).strip()
+                        next_start = (matches[i + 1][0] if isinstance(matches[i + 1], tuple) else matches[i + 1].start()) if i + 1 < len(matches) else content_end_limit
                     is_star = '*' in token
                     label = re.sub(r'[\*\.\:\)]', '', token).upper()
 
-                    start_pos = m.end()
-                    end_pos = matches[i + 1].start() if i + 1 < len(matches) else content_end_limit
-                    content = main_block_text[start_pos:end_pos].strip()
+                    content = main_block_text[m_end:next_start].strip()
+                    # Clean trailing Markdown table pipe if options came from a table cell
+                    if content.endswith('|'):
+                        content = content[:-1].strip()
 
                     # Check for explicit "(Đáp án đúng)" or "[DUNG]"
                     if re.search(r'\(Đáp án đúng\)|\[ĐÚNG\]|\[DUNG\]|\(Đúng\)', content, re.IGNORECASE):
