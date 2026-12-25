@@ -3985,6 +3985,397 @@ class ExamSittingViewSet(viewsets.ModelViewSet):
             fixed_widths={1: 7, 2: 38, 3: 12, 4: 10, 5: 11, 6: 10, 7: 11, 8: 11, 9: 11}
         )
 
+        # Shared cell fills/fonts for per-student True/False sheets (5 & 6)
+        from .hsg_report import evaluate_part2_subitems
+        fill_right = openpyxl.styles.PatternFill('solid', fgColor='DCFCE7')
+        fill_wrong = openpyxl.styles.PatternFill('solid', fgColor='FEE2E2')
+        fill_skip = openpyxl.styles.PatternFill('solid', fgColor='F1F5F9')
+        fill_key = openpyxl.styles.PatternFill('solid', fgColor='DBEAFE')
+        fill_section = openpyxl.styles.PatternFill('solid', fgColor='E0E7FF')
+        font_right = openpyxl.styles.Font(name='Times New Roman', size=10, bold=True, color='166534')
+        font_wrong = openpyxl.styles.Font(name='Times New Roman', size=10, bold=True, color='991B1B')
+        font_skip = openpyxl.styles.Font(name='Times New Roman', size=10, italic=True, color='64748B')
+        font_section = openpyxl.styles.Font(name='Times New Roman', size=11, bold=True, color='1E3A8A')
+        font_bold_body = openpyxl.styles.Font(name='Times New Roman', size=10, bold=True, color='0F172A')
+
+        # Build fast lookup (session_id, question_id) -> StudentAnswer from already-prefetched sessions
+        ans_lookup = {}
+        for sid, s_obj in sessions_by_id.items():
+            for a_obj in s_obj.answers.all():
+                ans_lookup[(sid, a_obj.question_id)] = a_obj
+
+        # Group completed student rows by exam_id so multi-exam sittings get one clean table per exam code
+        completed_rows_by_exam = {}
+        for r in results:
+            if r.get('session_id') and r.get('total_score') is not None and r['session_id'] in sessions_by_id:
+                completed_rows_by_exam.setdefault(r['exam_id'], []).append(r)
+
+        def _branch_label_vn(br: str) -> str:
+            if br == 'CS':
+                return 'KHMT (CS)'
+            if br == 'ICT':
+                return 'THƯD (ICT)'
+            return 'Phần chung'
+
+        def _student_header_label(r: dict) -> str:
+            name = r.get('student_name') or 'HS'
+            cls = r.get('student_class') or ''
+            return f"{name}\n({cls})" if cls else name
+
+        # ---- SHEET 5: CHI TIET PHAN I (ĐÚNG / SAI TỪNG CÂU × TỪNG HỌC SINH) ----
+        ws5 = wb.create_sheet('5. Chi tiet Phan I')
+        max_stu_count = max((len(v) for v in completed_rows_by_exam.values()), default=0)
+        s5_span = max(2 + max_stu_count + 4, 8)
+        ws5.merge_cells(start_row=1, start_column=1, end_row=1, end_column=s5_span)
+        c_t5 = ws5.cell(
+            row=1, column=1,
+            value=f"CHI TIẾT ĐÚNG / SAI TỪNG CÂU PHẦN I (TRẮC NGHIỆM) - {sitting.name.upper()}"
+        )
+        c_t5.font = title_font
+        c_t5.alignment = center
+        ws5.row_dimensions[1].height = 26
+
+        ws5.merge_cells(start_row=2, start_column=1, end_row=2, end_column=s5_span)
+        c_sub5 = ws5.cell(row=2, column=1, value='Ô xanh lá: HS trả lời ĐÚNG • Ô đỏ nhạt: HS trả lời SAI • Ô xám: Bỏ trống.')
+        c_sub5.font = openpyxl.styles.Font(name='Times New Roman', size=10, italic=True, color='475569')
+        c_sub5.alignment = left
+
+        r_s5 = 4
+        wrote_any_p1 = False
+        for ex in sorted(target_exams, key=lambda x: x.id):
+            p1_qs = sorted(
+                [q for q in exam_questions_map.get(ex.id, []) if q.part_type == 'PART_I'],
+                key=lambda x: (x.order_index, x.id)
+            )
+            ex_rows = completed_rows_by_exam.get(ex.id, [])
+            if not p1_qs:
+                continue
+            wrote_any_p1 = True
+
+            tbl_cols = 2 + len(ex_rows) + 4
+            ws5.merge_cells(start_row=r_s5, start_column=1, end_row=r_s5, end_column=tbl_cols)
+            c_sec = ws5.cell(
+                row=r_s5, column=1,
+                value=f"Mã đề: {ex.title} ({len(p1_qs)} câu Phần I • {len(ex_rows)} HS đã nộp)"
+            )
+            c_sec.font = font_section
+            c_sec.fill = fill_section
+            c_sec.alignment = left
+            ws5.row_dimensions[r_s5].height = 22
+            r_s5 += 1
+
+            h5 = ['Câu', 'Đáp án chuẩn'] + [_student_header_label(r) for r in ex_rows] + [
+                'Số HS đúng', 'Số HS sai', 'Tỷ lệ sai (%)', 'Danh sách HS làm sai'
+            ]
+            for ci, h in enumerate(h5, start=1):
+                c = ws5.cell(row=r_s5, column=ci, value=h)
+                c.font = header_font
+                c.fill = header_fill
+                c.alignment = center
+                c.border = border
+            ws5.row_dimensions[r_s5].height = 30
+            r_s5 += 1
+
+            for q in p1_qs:
+                opts_sorted = sorted(list(q.options.all()), key=lambda o: (o.order_index, o.id))
+                correct_opt = next((o for o in opts_sorted if o.is_correct), None)
+                key_lbl = (correct_opt.label or '').upper().rstrip('.)') if correct_opt else '—'
+
+                c_q = ws5.cell(row=r_s5, column=1, value=f"Câu {q.order_index}")
+                c_q.font = font_bold_body
+                c_q.alignment = center
+                c_q.border = border
+
+                c_k = ws5.cell(row=r_s5, column=2, value=key_lbl)
+                c_k.font = font_bold_body
+                c_k.fill = fill_key
+                c_k.alignment = center
+                c_k.border = border
+
+                ok_cnt = 0
+                wrong_names = []
+                for s_idx, r in enumerate(ex_rows, start=3):
+                    ans = ans_lookup.get((r['session_id'], q.id))
+                    c_cell = ws5.cell(row=r_s5, column=s_idx)
+                    c_cell.alignment = center
+                    c_cell.border = border
+                    has_choice = bool(ans and (ans.selected_option_id is not None or bool(ans.selected_option_label)))
+                    if not has_choice:
+                        c_cell.value = '—'
+                        c_cell.font = font_skip
+                        c_cell.fill = fill_skip
+                        wrong_names.append(f"{r['student_name']} (—)")
+                    else:
+                        if ans.selected_option:
+                            chosen = (ans.selected_option.label or '').upper().rstrip('.)')
+                        else:
+                            chosen = (ans.selected_option_label or '').upper().rstrip('.)')
+                        if ans.is_correct:
+                            ok_cnt += 1
+                            c_cell.value = f"{chosen} ✓"
+                            c_cell.font = font_right
+                            c_cell.fill = fill_right
+                        else:
+                            c_cell.value = f"{chosen} ✗"
+                            c_cell.font = font_wrong
+                            c_cell.fill = fill_wrong
+                            wrong_names.append(f"{r['student_name']} ({chosen})")
+
+                total_stu = len(ex_rows)
+                err_cnt = max(0, total_stu - ok_cnt)
+                err_rate = round((err_cnt / total_stu) * 100, 1) if total_stu > 0 else 0.0
+                b_col = 3 + len(ex_rows)
+                for offset, val in enumerate([ok_cnt, err_cnt, err_rate]):
+                    sc = ws5.cell(row=r_s5, column=b_col + offset, value=val)
+                    sc.font = font_bold_body if offset == 0 else body_font
+                    sc.alignment = center
+                    sc.border = border
+                c_who = ws5.cell(row=r_s5, column=b_col + 3, value=', '.join(wrong_names) if wrong_names else 'Không có')
+                c_who.font = font_wrong if wrong_names else font_skip
+                c_who.alignment = left
+                c_who.border = border
+                r_s5 += 1
+
+            r_s5 += 1
+
+        if not wrote_any_p1:
+            ws5.cell(row=4, column=1, value='Không có câu hỏi Phần I trong phạm vi lọc hiện tại.').font = font_skip
+
+        ws5.freeze_panes = 'C6'
+        _autofit_excel_columns(
+            ws5, openpyxl,
+            fixed_widths={
+                1: 11,
+                2: 14,
+                **{i: 14 for i in range(3, 3 + max_stu_count)},
+                3 + max_stu_count: 12,
+                4 + max_stu_count: 12,
+                5 + max_stu_count: 14,
+                6 + max_stu_count: 42,
+            }
+        )
+
+        # ---- SHEET 6: CHI TIET PHAN II (ĐÚNG / SAI TỪNG CÂU & TỪNG Ý a/b/c/d × TỪNG HỌC SINH) ----
+        ws6 = wb.create_sheet('6. Chi tiet Phan II')
+        s6_span = max(6 + max_stu_count * 2, 4 + max_stu_count + 4, 10)
+        ws6.merge_cells(start_row=1, start_column=1, end_row=1, end_column=s6_span)
+        c_t6 = ws6.cell(
+            row=1, column=1,
+            value=f"CHI TIẾT ĐÚNG / SAI TỪNG CÂU & TỪNG Ý PHẦN II - {sitting.name.upper()}"
+        )
+        c_t6.font = title_font
+        c_t6.alignment = center
+        ws6.row_dimensions[1].height = 26
+
+        ws6.merge_cells(start_row=2, start_column=1, end_row=2, end_column=s6_span)
+        c_sub6 = ws6.cell(row=2, column=1, value='Ô xanh lá: ĐÚNG • Ô đỏ nhạt: SAI • Ô xám: Không thi nhánh này / bỏ trống.')
+        c_sub6.font = openpyxl.styles.Font(name='Times New Roman', size=10, italic=True, color='475569')
+        c_sub6.alignment = left
+
+        branch_rank = {'COMMON': 0, 'CS': 1, 'ICT': 2}
+        r_s6 = 4
+        wrote_any_p2 = False
+        for ex in sorted(target_exams, key=lambda x: x.id):
+            p2_qs = sorted(
+                [q for q in exam_questions_map.get(ex.id, []) if q.part_type != 'PART_I'],
+                key=lambda x: (branch_rank.get(x.branch or 'COMMON', 9), x.order_index, x.id)
+            )
+            ex_rows = completed_rows_by_exam.get(ex.id, [])
+            if not p2_qs:
+                continue
+            wrote_any_p2 = True
+
+            # Precompute skipped branches per session for this exam
+            skipped_br_map = {}
+            for r in ex_rows:
+                s_obj = sessions_by_id[r['session_id']]
+                bd_s = ScoringMatrixEngine.compute_session_breakdown(s_obj, exam_questions=exam_questions_map.get(ex.id, []))
+                sk_set = set()
+                if bd_s['part2_cs']['status'] in ('NOT_SELECTED', 'SKIPPED'):
+                    sk_set.add('CS')
+                if bd_s['part2_ict']['status'] in ('NOT_SELECTED', 'SKIPPED'):
+                    sk_set.add('ICT')
+                skipped_br_map[r['session_id']] = sk_set
+
+            # Title banner for this exam code
+            tbl_span_a = max(6 + len(ex_rows) * 2, 10)
+            ws6.merge_cells(start_row=r_s6, start_column=1, end_row=r_s6, end_column=tbl_span_a)
+            c_sec_ex = ws6.cell(
+                row=r_s6, column=1,
+                value=f"Mã đề: {ex.title} ({len(p2_qs)} câu Phần II • {len(ex_rows)} HS đã nộp)"
+            )
+            c_sec_ex.font = font_section
+            c_sec_ex.fill = fill_section
+            c_sec_ex.alignment = left
+            ws6.row_dimensions[r_s6].height = 22
+            r_s6 += 1
+
+            # 6A. Bảng chấm số ý đúng & điểm từng câu theo HS
+            ws6.cell(row=r_s6, column=1, value='A. SỐ Ý ĐÚNG & ĐIỂM SỐ TỪNG CÂU PHẦN II THEO HỌC SINH').font = font_bold_body
+            r_s6 += 1
+            h6a = ['Câu', 'Phân ban', 'ĐA a)', 'ĐA b)', 'ĐA c)', 'ĐA d)']
+            for r in ex_rows:
+                h6a.append(f"{r['student_name']}\n(Ý đúng)")
+                h6a.append(f"{r['student_name']}\n(Điểm)")
+            for ci, h in enumerate(h6a, start=1):
+                c = ws6.cell(row=r_s6, column=ci, value=h)
+                c.font = header_font
+                c.fill = header_fill
+                c.alignment = center
+                c.border = border
+            ws6.row_dimensions[r_s6].height = 30
+            r_s6 += 1
+
+            for q in p2_qs:
+                opts_sorted = sorted(list(q.options.all()), key=lambda o: (o.order_index, o.id))
+                keys_4 = [('Đ' if o.is_correct else 'S') for o in opts_sorted[:4]]
+                while len(keys_4) < 4:
+                    keys_4.append('—')
+                q_lbl = f"Câu {q.order_index}"
+                br_lbl = _branch_label_vn(q.branch or 'COMMON')
+                for ci, val in enumerate([q_lbl, br_lbl] + keys_4, start=1):
+                    c = ws6.cell(row=r_s6, column=ci, value=val)
+                    c.font = font_bold_body if ci == 1 else body_font
+                    c.alignment = left if ci == 2 else center
+                    c.border = border
+                    if ci >= 3:
+                        c.fill = fill_key
+
+                for s_idx, r in enumerate(ex_rows):
+                    sid = r['session_id']
+                    ans = ans_lookup.get((sid, q.id))
+                    eval_p2 = evaluate_part2_subitems(q, ans)
+                    q_br = q.branch or 'COMMON'
+                    is_br_skip = q_br != 'COMMON' and q_br in skipped_br_map.get(sid, set()) and not eval_p2['has_any']
+
+                    c_sub = ws6.cell(row=r_s6, column=7 + s_idx * 2)
+                    c_pts = ws6.cell(row=r_s6, column=8 + s_idx * 2)
+                    c_sub.border = border
+                    c_pts.border = border
+                    c_sub.alignment = center
+                    c_pts.alignment = center
+                    if is_br_skip:
+                        c_sub.value = '—'
+                        c_pts.value = 'Không thi'
+                        c_sub.font = font_skip
+                        c_pts.font = font_skip
+                        c_sub.fill = fill_skip
+                        c_pts.fill = fill_skip
+                    else:
+                        total_subs = len(opts_sorted) or 4
+                        c_ok_sub = eval_p2['correct_count']
+                        score_val = float(ans.score_awarded) if ans else 0.0
+                        c_sub.value = f"{c_ok_sub}/{total_subs}"
+                        c_pts.value = score_val
+                        c_pts.number_format = '0.00'
+                        if c_ok_sub >= total_subs:
+                            c_sub.font = font_right; c_sub.fill = fill_right
+                            c_pts.font = font_right; c_pts.fill = fill_right
+                        elif c_ok_sub == 0:
+                            c_sub.font = font_wrong; c_sub.fill = fill_wrong
+                            c_pts.font = font_wrong; c_pts.fill = fill_wrong
+                        else:
+                            c_sub.font = body_font
+                            c_pts.font = body_font
+                r_s6 += 1
+
+            # 6B. Chi tiết Đúng/Sai từng ý (a, b, c, d) × từng HS
+            r_s6 += 1
+            ws6.cell(row=r_s6, column=1, value='B. ĐÚNG / SAI CHI TIẾT TỪNG Ý (a, b, c, d) VÀ DANH SÁCH HỌC SINH LÀM SAI').font = font_bold_body
+            r_s6 += 1
+            h6b = ['Câu', 'Ý', 'Đáp án chuẩn'] + [_student_header_label(r) for r in ex_rows] + [
+                'Số HS đúng', 'Số HS sai', 'Tỷ lệ sai (%)', 'Danh sách HS làm sai'
+            ]
+            for ci, h in enumerate(h6b, start=1):
+                c = ws6.cell(row=r_s6, column=ci, value=h)
+                c.font = header_font
+                c.fill = header_fill
+                c.alignment = center
+                c.border = border
+            ws6.row_dimensions[r_s6].height = 30
+            r_s6 += 1
+
+            for q in p2_qs:
+                opts_sorted = sorted(list(q.options.all()), key=lambda o: (o.order_index, o.id))
+                q_br = q.branch or 'COMMON'
+                q_lbl = f"Câu {q.order_index} ({q_br})" if q_br != 'COMMON' else f"Câu {q.order_index}"
+                eval_cache = {
+                    r['session_id']: evaluate_part2_subitems(q, ans_lookup.get((r['session_id'], q.id)))
+                    for r in ex_rows
+                }
+                for o_idx, opt in enumerate(opts_sorted):
+                    sub_lbl = (opt.label or chr(97 + o_idx)).lower().rstrip('.)')
+                    key_txt = 'Đ' if opt.is_correct else 'S'
+                    c1 = ws6.cell(row=r_s6, column=1, value=q_lbl)
+                    c2 = ws6.cell(row=r_s6, column=2, value=f"Ý {sub_lbl})")
+                    c3 = ws6.cell(row=r_s6, column=3, value=key_txt)
+                    c1.font = font_bold_body; c1.alignment = center; c1.border = border
+                    c2.font = body_font; c2.alignment = center; c2.border = border
+                    c3.font = font_bold_body; c3.alignment = center; c3.border = border; c3.fill = fill_key
+
+                    active_cnt = 0
+                    ok_cnt = 0
+                    wrong_names = []
+                    for s_idx, r in enumerate(ex_rows, start=4):
+                        sid = r['session_id']
+                        ev = eval_cache[sid]
+                        is_br_skip = q_br != 'COMMON' and q_br in skipped_br_map.get(sid, set()) and not ev['has_any']
+                        sub_item = next((si for si in ev['subitems'] if si['label'] == sub_lbl), None)
+                        c_cell = ws6.cell(row=r_s6, column=s_idx)
+                        c_cell.alignment = center
+                        c_cell.border = border
+                        if is_br_skip:
+                            c_cell.value = 'Không thi'
+                            c_cell.font = font_skip
+                            c_cell.fill = fill_skip
+                        else:
+                            active_cnt += 1
+                            if sub_item and sub_item['is_correct'] is True:
+                                ok_cnt += 1
+                                c_cell.value = f"{sub_item['chosen']} ✓"
+                                c_cell.font = font_right
+                                c_cell.fill = fill_right
+                            elif sub_item and sub_item['is_correct'] is False:
+                                c_cell.value = f"{sub_item['chosen']} ✗"
+                                c_cell.font = font_wrong
+                                c_cell.fill = fill_wrong
+                                wrong_names.append(f"{r['student_name']} ({sub_item['chosen']})")
+                            else:
+                                c_cell.value = '—'
+                                c_cell.font = font_skip
+                                c_cell.fill = fill_skip
+                                wrong_names.append(f"{r['student_name']} (—)")
+
+                    b_col = 4 + len(ex_rows)
+                    if active_cnt == 0:
+                        for off, v in enumerate(['—', '—', '—', f"Chưa có HS làm nhánh {q_br}"]):
+                            c_end = ws6.cell(row=r_s6, column=b_col + off, value=v)
+                            c_end.font = font_skip; c_end.fill = fill_skip; c_end.border = border
+                            c_end.alignment = left if off == 3 else center
+                    else:
+                        err_cnt = max(0, active_cnt - ok_cnt)
+                        err_rate = round((err_cnt / active_cnt) * 100, 1)
+                        for off, v in enumerate([ok_cnt, err_cnt, err_rate]):
+                            c_end = ws6.cell(row=r_s6, column=b_col + off, value=v)
+                            c_end.font = font_bold_body if off == 0 else body_font
+                            c_end.alignment = center
+                            c_end.border = border
+                        c_who = ws6.cell(row=r_s6, column=b_col + 3, value=', '.join(wrong_names) if wrong_names else 'Không có')
+                        c_who.font = font_wrong if wrong_names else font_skip
+                        c_who.alignment = left
+                        c_who.border = border
+                    r_s6 += 1
+
+            r_s6 += 2
+
+        if not wrote_any_p2:
+            ws6.cell(row=4, column=1, value='Không có câu hỏi Phần II trong phạm vi lọc hiện tại.').font = font_skip
+
+        for ci in range(1, s6_span + 1):
+            ws6.column_dimensions[openpyxl.utils.get_column_letter(ci)].width = 16 if ci not in (1, 2) else 15
+        if max_stu_count >= 0:
+            ws6.column_dimensions[openpyxl.utils.get_column_letter(4 + max_stu_count + 3)].width = 40
+
         buf = io.BytesIO()
         wb.save(buf)
         buf.seek(0)

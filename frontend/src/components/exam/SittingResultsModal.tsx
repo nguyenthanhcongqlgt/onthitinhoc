@@ -347,7 +347,7 @@ export const SittingResultsModal: React.FC<SittingResultsModalProps> = ({
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
-      toast.success('Đã xuất file Excel 4 sheet chuẩn toàn Ca thi!');
+      toast.success('Đã xuất file Excel 6 sheet (gồm Chi tiết Đúng/Sai từng câu P.I & P.II)!');
     } catch {
       toast.error('Không thể xuất file Excel ca thi.');
     } finally {
@@ -504,7 +504,7 @@ export const SittingResultsModal: React.FC<SittingResultsModalProps> = ({
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3.5 py-2 text-xs font-bold text-white cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
-              {isExporting ? 'Đang xuất...' : 'Xuất Excel (4 sheet)'}
+              {isExporting ? 'Đang xuất...' : 'Xuất Excel (6 sheet)'}
             </button>
             <button
               type="button"
