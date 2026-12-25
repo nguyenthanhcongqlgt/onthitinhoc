@@ -20,6 +20,7 @@ import { ExamInfo, ExamScope, ExamSitting, SchoolItem } from '../../types';
 import { sittingsApi, authApi } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { ConfirmModal } from '../common/ConfirmModal';
+import { ToggleSwitch } from '../common/ToggleSwitch';
 import {
   DateTimePickerField,
   parseLocalDateTimeValue,
@@ -833,43 +834,28 @@ export function CreateSittingModal({
                 </div>
 
                 <div className="bg-slate-900/60 p-4 rounded-2xl border border-slate-800 space-y-2 text-xs">
-                  <div className="font-bold text-slate-200 mb-1">Chế độ coi thi & Bảo mật điểm số</div>
-                  <label className="flex items-center justify-between p-2 rounded-xl bg-slate-950/70 border border-slate-800 cursor-pointer">
-                    <span className="text-slate-300 inline-flex items-center gap-1.5">
-                      <Eye className="h-3.5 w-3.5 text-blue-400" />
-                      Cho xem điểm sau khi nộp bài
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={showScore}
-                      onChange={(e) => setShowScore(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-blue-600 cursor-pointer"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between p-2 rounded-xl bg-slate-950/70 border border-slate-800 cursor-pointer">
-                    <span className="text-slate-300 inline-flex items-center gap-1.5">
-                      <BookOpen className="h-3.5 w-3.5 text-amber-400" />
-                      Cho xem đáp án & lời giải chi tiết
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={showExplanation}
-                      onChange={(e) => setShowExplanation(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-amber-500 cursor-pointer"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between p-2 rounded-xl bg-slate-950/70 border border-slate-800 cursor-pointer">
-                    <span className="text-slate-300 inline-flex items-center gap-1.5">
-                      <Code2 className="h-3.5 w-3.5 text-emerald-400" />
-                      Cho phép học sinh chạy thử Code (IDE)
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={allowRunCode}
-                      onChange={(e) => setAllowRunCode(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-500 cursor-pointer"
-                    />
-                  </label>
+                  <div className="font-bold text-slate-200 mb-1">Chế độ coi thi &amp; Bảo mật điểm số</div>
+                  <ToggleSwitch
+                    checked={showScore}
+                    onChange={setShowScore}
+                    accent="blue"
+                    icon={<Eye className="h-3.5 w-3.5 text-blue-400" />}
+                    label="Cho xem điểm sau khi nộp bài"
+                  />
+                  <ToggleSwitch
+                    checked={showExplanation}
+                    onChange={setShowExplanation}
+                    accent="amber"
+                    icon={<BookOpen className="h-3.5 w-3.5 text-amber-400" />}
+                    label="Cho xem đáp án & lời giải chi tiết"
+                  />
+                  <ToggleSwitch
+                    checked={allowRunCode}
+                    onChange={setAllowRunCode}
+                    accent="emerald"
+                    icon={<Code2 className="h-3.5 w-3.5 text-emerald-400" />}
+                    label="Cho phép học sinh chạy thử Code (IDE)"
+                  />
                 </div>
               </div>
             </div>

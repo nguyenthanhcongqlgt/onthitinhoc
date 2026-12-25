@@ -59,7 +59,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       <div className="space-y-5">
         {sidebarGroups?.map((group) => (
           <div key={group.title} className="space-y-1.5">
-            <p className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            <p className="px-3 text-xs font-bold uppercase tracking-wider text-slate-400">
               {group.title}
             </p>
             <nav className="space-y-1" aria-label={group.title}>
@@ -72,7 +72,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                     setMobileMenuOpen(false);
                   }}
                   aria-current={item.active ? 'page' : undefined}
-                  className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                  className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-[13.5px] font-semibold transition-all cursor-pointer ${
                     item.active
                       ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20'
                       : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
@@ -84,7 +84,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                   </span>
                   {item.badge !== undefined && item.badge !== 0 && item.badge !== '' && (
                     <span
-                      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${
                         item.active
                           ? 'bg-white/20 text-white'
                           : 'bg-slate-800 text-slate-300 border border-slate-700'
@@ -137,9 +137,9 @@ export const AppShell: React.FC<AppShellProps> = ({
                 </div>
               )}
               <div className="min-w-0">
-                <h1 className="font-bold text-sm sm:text-base text-white truncate">{title}</h1>
+                <h1 className="font-bold text-base sm:text-lg text-white truncate">{title}</h1>
                 {subtitle && (
-                  <p className="text-[11px] text-slate-400 truncate hidden sm:block">{subtitle}</p>
+                  <p className="text-xs text-slate-400 truncate hidden sm:block">{subtitle}</p>
                 )}
               </div>
             </div>

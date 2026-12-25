@@ -691,9 +691,9 @@ export const ExamReport: React.FC = () => {
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-left text-[13px]">
               <thead>
-                <tr className="border-b border-slate-800 text-slate-400 uppercase text-[10px]">
+                <tr className="border-b border-slate-800 text-slate-400 uppercase text-[11.5px] tracking-wide">
                   <th className="pb-2.5 font-bold">STT</th>
                   <th className="pb-2.5 font-bold">Họ và tên</th>
                   <th className="pb-2.5 font-bold">Trường</th>
@@ -1112,9 +1112,9 @@ export const ExamReport: React.FC = () => {
                 </div>
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table className="w-full text-left text-[13px]">
                   <thead>
-                    <tr className="border-b border-slate-800 text-slate-400 uppercase text-[10px]">
+                    <tr className="border-b border-slate-800 text-slate-400 uppercase text-[11.5px] tracking-wide">
                       <th className="pb-2.5 font-bold">Câu</th>
                       <th className="pb-2.5 font-bold">Phần / Nhánh</th>
                       <th className="pb-2.5 font-bold">Nội dung tóm tắt</th>

@@ -22,6 +22,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { ToggleSwitch } from '../common/ToggleSwitch';
 import {
   DateTimePickerField,
   parseLocalDateTimeValue,
@@ -677,69 +678,45 @@ export const AssignExamModal: React.FC<AssignExamModalProps> = ({
             </span>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-              <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors">
-                <span className="text-slate-300 flex items-center gap-1.5">
-                  <Shuffle className="h-3.5 w-3.5 text-blue-400" />
-                  Đảo thứ tự câu hỏi
-                </span>
-                <input
-                  type="checkbox"
-                  checked={shuffleQuestions}
-                  onChange={(e) => setShuffleQuestions(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                />
-              </label>
-
-              <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors">
-                <span className="text-slate-300 flex items-center gap-1.5">
-                  <Shuffle className="h-3.5 w-3.5 text-indigo-400" />
-                  Đảo đáp án A/B/C/D (Phần I)
-                </span>
-                <input
-                  type="checkbox"
-                  checked={shuffleOptions}
-                  onChange={(e) => setShuffleOptions(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                />
-              </label>
+              <ToggleSwitch
+                checked={shuffleQuestions}
+                onChange={setShuffleQuestions}
+                accent="blue"
+                icon={<Shuffle className="h-3.5 w-3.5 text-blue-400" />}
+                label="Đảo thứ tự câu hỏi"
+              />
+              <ToggleSwitch
+                checked={shuffleOptions}
+                onChange={setShuffleOptions}
+                accent="indigo"
+                icon={<Shuffle className="h-3.5 w-3.5 text-indigo-400" />}
+                label="Đảo đáp án A/B/C/D (Phần I)"
+              />
             </div>
-            <p className="text-[10px] text-slate-500">
+            <p className="text-[11px] text-slate-400">
               * Hệ thống luôn giữ nguyên thứ tự các ý a, b, c, d của câu hỏi Đúng/Sai (Phần II).
             </p>
 
             <div className="space-y-2">
-              <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors">
-                <span className="text-slate-300">Cho phép học sinh xem điểm số sau khi nộp bài</span>
-                <input
-                  type="checkbox"
-                  checked={showScoreAfterTest}
-                  onChange={(e) => setShowScoreAfterTest(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                />
-              </label>
-
-              <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors">
-                <span className="text-slate-300">Cho phép học sinh xem đáp án chi tiết sau khi nộp bài</span>
-                <input
-                  type="checkbox"
-                  checked={showExplanationAfterTest}
-                  onChange={(e) => setShowExplanationAfterTest(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-amber-500 cursor-pointer"
-                />
-              </label>
-
-              <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors">
-                <span className="text-slate-300 flex items-center gap-1.5">
-                  <Code2 className="h-3.5 w-3.5 text-emerald-400" />
-                  Cho phép học sinh sử dụng tính năng Chạy thử Code (IDE)
-                </span>
-                <input
-                  type="checkbox"
-                  checked={allowRunCode}
-                  onChange={(e) => setAllowRunCode(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-emerald-500 focus:ring-emerald-500 cursor-pointer"
-                />
-              </label>
+              <ToggleSwitch
+                checked={showScoreAfterTest}
+                onChange={setShowScoreAfterTest}
+                accent="blue"
+                label="Cho phép học sinh xem điểm số sau khi nộp bài"
+              />
+              <ToggleSwitch
+                checked={showExplanationAfterTest}
+                onChange={setShowExplanationAfterTest}
+                accent="amber"
+                label="Cho phép học sinh xem đáp án chi tiết sau khi nộp bài"
+              />
+              <ToggleSwitch
+                checked={allowRunCode}
+                onChange={setAllowRunCode}
+                accent="emerald"
+                icon={<Code2 className="h-3.5 w-3.5 text-emerald-400" />}
+                label="Cho phép học sinh sử dụng tính năng Chạy thử Code (IDE)"
+              />
             </div>
           </div>
         </div>

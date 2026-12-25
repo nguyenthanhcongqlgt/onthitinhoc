@@ -778,8 +778,8 @@ export const SittingResultsModal: React.FC<SittingResultsModalProps> = ({
 
           {/* Results & Live Proctoring Table */}
           <div className="bg-slate-900 rounded-2xl border border-slate-800 overflow-x-auto shadow-xl">
-            <table className="w-full text-left text-xs whitespace-nowrap">
-              <thead className="bg-slate-800/50 border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400 font-bold">
+            <table className="w-full text-left text-[13px] whitespace-nowrap">
+              <thead className="bg-slate-800/50 border-b border-slate-800 text-[11.5px] uppercase tracking-wider text-slate-400 font-bold">
                 <tr>
                   <th className="p-3 text-center">#</th>
                   <th className="p-3">Thí sinh / SBD</th>

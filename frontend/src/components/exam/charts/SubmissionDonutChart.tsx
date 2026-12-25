@@ -1,5 +1,6 @@
 import React from 'react';
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts';
+import { useTheme } from '../../../context/ThemeContext';
 
 interface Props {
   submitted: number;
@@ -7,12 +8,13 @@ interface Props {
 }
 
 export const SubmissionDonutChart: React.FC<Props> = ({ submitted, total }) => {
-  const percentage = total > 0 ? ((submitted / total) * 100).toFixed(2) : '0';
+  const { isDarkMode } = useTheme();
+  const percentage = total > 0 ? ((submitted / total) * 100).toFixed(1) : '0';
   const data = [
     { name: 'Đã nộp', value: submitted },
     { name: 'Chưa nộp', value: Math.max(total - submitted, 0) },
   ];
-  const COLORS = ['#3b82f6', '#1e293b'];
+  const COLORS = isDarkMode ? ['#3b82f6', '#1e293b'] : ['#008a73', '#dcebe6'];
 
   return (
     <div className="flex flex-col items-center">
@@ -39,14 +41,14 @@ export const SubmissionDonutChart: React.FC<Props> = ({ submitted, total }) => {
         </ResponsiveContainer>
         {/* Center label */}
         <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-3xl font-black text-blue-400">{percentage}%</span>
+          <span className="text-3xl font-extrabold font-mono text-teal-700 dark:text-blue-400">{percentage}%</span>
         </div>
       </div>
       <div className="mt-3 text-center">
-        <div className="text-sm text-slate-300">
-          Đã nộp: <span className="font-bold text-white">{submitted}</span>
-          <span className="text-slate-500 mx-1">|</span>
-          Được giao: <span className="font-bold text-white">{total}</span>
+        <div className="text-sm text-slate-700 dark:text-slate-300">
+          Đã nộp: <span className="font-bold font-mono text-slate-900 dark:text-white">{submitted}</span>
+          <span className="text-slate-400 dark:text-slate-500 mx-1.5">|</span>
+          Được giao: <span className="font-bold font-mono text-slate-900 dark:text-white">{total}</span>
         </div>
       </div>
     </div>

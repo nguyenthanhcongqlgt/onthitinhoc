@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { examsApi, aiApi, foldersApi, bankApi } from '../services/api';
 import { ExamFolder } from '../types';
 import { ConfirmModal } from '../components/common/ConfirmModal';
+import { ToggleSwitch } from '../components/common/ToggleSwitch';
 import { CodeViewer } from '../components/exam/CodeViewer';
 import { MathFormula } from '../components/exam/MathFormula';
 import {
@@ -3337,28 +3338,18 @@ export const ExamCreator: React.FC = () => {
               </div>
 
               {/* Shuffle Settings */}
-              <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px]">
-                <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-300 select-none">
-                  <input
-                    type="checkbox"
-                    checked={shuffleQuestions}
-                    onChange={(e) => setShuffleQuestions(e.target.checked)}
-                    className="rounded border-slate-600 bg-slate-900 text-blue-500 focus:ring-0"
-                  />
-                  <span>Đảo thứ tự câu hỏi</span>
-                </label>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-300 select-none">
-                  <input
-                    type="checkbox"
-                    checked={shuffleOptions}
-                    onChange={(e) => setShuffleOptions(e.target.checked)}
-                    className="rounded border-slate-600 bg-slate-900 text-blue-500 focus:ring-0"
-                  />
-                  <span>Đảo thứ tự đáp án (A/B/C/D)</span>
-                </label>
+              <div className="flex flex-wrap items-center gap-3 pt-1 text-xs">
+                <div className="inline-flex items-center gap-2 cursor-pointer text-slate-300 select-none" onClick={() => setShuffleQuestions((v) => !v)}>
+                  <ToggleSwitch checked={shuffleQuestions} onChange={setShuffleQuestions} accent="blue" />
+                  <span className="font-medium">Đảo thứ tự câu hỏi</span>
+                </div>
+                <div className="inline-flex items-center gap-2 cursor-pointer text-slate-300 select-none" onClick={() => setShuffleOptions((v) => !v)}>
+                  <ToggleSwitch checked={shuffleOptions} onChange={setShuffleOptions} accent="indigo" />
+                  <span className="font-medium">Đảo thứ tự đáp án (A/B/C/D)</span>
+                </div>
                 {!shuffleQuestions && !shuffleOptions && (
-                  <span className="text-[10px] text-emerald-400/90">
-                    ✓ Giữ nguyên thứ tự câu & đáp án khi làm bài và chữa bài
+                  <span className="text-xs font-medium text-emerald-400">
+                    ✓ Giữ nguyên thứ tự câu &amp; đáp án khi làm bài và chữa bài
                   </span>
                 )}
               </div>

@@ -25,9 +25,12 @@
   }
 
   body {
-    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: 'Be Vietnam Pro', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     background-color: var(--bg-canvas);
     color: var(--text-primary);
+    line-height: 1.55;
+    letter-spacing: -0.005em;
+    text-rendering: optimizeLegibility;
   }
 
   button:focus-visible,
@@ -35,15 +38,46 @@
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible,
-  [role="button"]:focus-visible {
+  [role="button"]:focus-visible,
+  [role="switch"]:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
 
   code, pre, .font-mono {
-    font-family: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-ligatures: none;
+    font-feature-settings: "liga" 0, "calt" 0;
+    font-variant-numeric: tabular-nums;
     tab-size: 4;
     -moz-tab-size: 4;
+  }
+
+  td, th {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Clean native checkbox appearance across Dark & Light modes */
+  input[type="checkbox"] {
+    accent-color: #4f46e5;
+    cursor: pointer;
+  }
+  html.light-teal input[type="checkbox"] {
+    accent-color: #008a73;
+  }
+
+  /* Global Micro-Typography Readability Floor:
+     Lift overly tiny 8px-10.5px labels to a crisp readable floor without overflowing pills */
+  .text-\[8px\],
+  .text-\[9px\],
+  .text-\[10px\],
+  .text-\[10\.5px\] {
+    font-size: 0.72rem !important; /* ~11.5px crisp floor */
+    line-height: 1.42 !important;
+  }
+  .text-\[11px\] {
+    font-size: 0.75rem !important; /* 12px standard */
+    line-height: 1.45 !important;
   }
   pre code {
     white-space: pre !important;
@@ -116,45 +150,62 @@ html.light-teal body {
   color: #1e293b;
 }
 
-/* Background Slate 900 -> Minty light background */
+/* Background Slate 900 (all opacities) -> Minty light background */
 html.light-teal .bg-slate-900,
 html.light-teal .bg-slate-900\/95,
 html.light-teal .bg-slate-900\/90,
+html.light-teal .bg-slate-900\/85,
 html.light-teal .bg-slate-900\/80,
+html.light-teal .bg-slate-900\/75,
 html.light-teal .bg-slate-900\/70,
-html.light-teal .bg-slate-900\/50 {
+html.light-teal .bg-slate-900\/65,
+html.light-teal .bg-slate-900\/55,
+html.light-teal .bg-slate-900\/50,
+html.light-teal .bg-slate-900\/35,
+html.light-teal .bg-slate-900\/30,
+html.light-teal .bg-slate-900\/25,
+html.light-teal .bg-slate-900\/20 {
   background-color: #f4f9f7 !important;
   color: #1e293b;
 }
 
-/* Top Headers, Navbars & Floating Bars */
+/* Top Headers, Navbars & Floating Bars (all slate-950 opacities except modal scrims) */
 html.light-teal header,
 html.light-teal .bg-slate-950,
 html.light-teal .bg-slate-950\/95,
 html.light-teal .bg-slate-950\/90,
-html.light-teal .bg-slate-950\/80,
-html.light-teal .bg-slate-950\/70,
-html.light-teal .bg-slate-950\/50 {
-  background-color: rgba(255, 255, 255, 0.94) !important;
-  border-color: #e2ede8 !important;
-  color: #1e293b;
-  box-shadow: 0 1px 3px 0 rgba(0, 138, 115, 0.04);
+html.light-teal .bg-slate-950\/85:not(.fixed),
+html.light-teal .bg-slate-950\/80:not(.fixed),
+html.light-teal .bg-slate-950\/75:not(.fixed),
+html.light-teal .bg-slate-950\/70:not(.fixed),
+html.light-teal .bg-slate-950\/50,
+html.light-teal .bg-slate-950\/30,
+html.light-teal .bg-slate-950\/25,
+html.light-teal .bg-slate-950\/20 {
+  background-color: rgba(255, 255, 255, 0.96) !important;
+  border-color: #cfe2dc !important;
+  color: #0f172a;
+  box-shadow: 0 1px 3px 0 rgba(0, 138, 115, 0.05);
 }
 
-/* Cards, Panels & Modals -> Crisp White with Mint border */
+/* Cards, Panels & Modals -> Crisp White with High-Visibility Mint-Slate border */
 html.light-teal .bg-slate-800,
 html.light-teal .bg-slate-800\/95,
 html.light-teal .bg-slate-800\/90,
+html.light-teal .bg-slate-800\/85,
 html.light-teal .bg-slate-800\/80,
+html.light-teal .bg-slate-800\/75,
 html.light-teal .bg-slate-800\/70,
 html.light-teal .bg-slate-800\/60,
 html.light-teal .bg-slate-800\/50,
 html.light-teal .bg-slate-800\/40,
-html.light-teal .bg-slate-800\/30 {
+html.light-teal .bg-slate-800\/35,
+html.light-teal .bg-slate-800\/30,
+html.light-teal .bg-slate-800\/20 {
   background-color: #ffffff !important;
-  border-color: #e2ede8 !important;
-  color: #1e293b;
-  box-shadow: 0 1px 4px 0 rgba(0, 138, 115, 0.04);
+  border-color: #cfe2dc !important;
+  color: #0f172a;
+  box-shadow: 0 1px 4px 0 rgba(0, 138, 115, 0.05);
 }
 
 /* Subtle Card Hover */
@@ -162,21 +213,25 @@ html.light-teal .hover\:bg-slate-900:hover,
 html.light-teal .hover\:bg-slate-900\/50:hover,
 html.light-teal .hover\:bg-slate-800\/80:hover,
 html.light-teal .hover\:bg-slate-800\/60:hover,
+html.light-teal .hover\:bg-slate-800\/40:hover,
 html.light-teal .hover\:bg-slate-800:hover,
 html.light-teal .hover\:bg-slate-700\/50:hover,
 html.light-teal .hover\:bg-slate-700:hover {
-  background-color: #f0fdf9 !important;
-  border-color: #ccfbf1 !important;
+  background-color: #ecfdf5 !important;
+  border-color: #99f6e4 !important;
 }
 
-/* Borders -> Light Mint/Slate border */
+/* Borders -> Distinct Mint/Slate border (WCAG non-text visibility) */
 html.light-teal .border-slate-800,
+html.light-teal .border-slate-800\/80,
+html.light-teal .border-slate-800\/60,
 html.light-teal .border-slate-700,
 html.light-teal .border-slate-700\/80,
+html.light-teal .border-slate-700\/70,
 html.light-teal .border-slate-700\/60,
 html.light-teal .border-slate-700\/50,
 html.light-teal .border-slate-600 {
-  border-color: #e2ede8 !important;
+  border-color: #cfe2dc !important;
 }
 
 /* Typography Overrides for Light Mode Teal */
@@ -188,22 +243,30 @@ html.light-teal h4 {
   font-weight: 700;
 }
 
-html.light-teal .text-white:not(button):not(button *):not([class*="bg-blue"]):not([class*="bg-indigo"]):not([class*="bg-teal"]):not([class*="bg-emerald"]):not([class*="bg-red"]):not([class*="bg-amber"]):not([class*="bg-gradient"]) {
+html.light-teal .text-white:not(button):not(button *):not([class*="bg-blue"]):not([class*="bg-indigo"]):not([class*="bg-teal"]):not([class*="bg-emerald"]):not([class*="bg-red"]):not([class*="bg-rose"]):not([class*="bg-purple"]):not([class*="bg-amber"]):not([class*="bg-gradient"]) {
   color: #0f2a24 !important;
 }
 
 html.light-teal .text-slate-100,
 html.light-teal .text-slate-200,
 html.light-teal .text-slate-300 {
-  color: #0f172a !important; /* Đen than chì sắc nét 100% trên nền sáng */
+  color: #0f172a !important; /* Contrast 17.8:1 on #fff */
 }
 
 html.light-teal .text-slate-400 {
-  color: #334155 !important; /* Xám đen rõ nét thay vì mờ nhạt */
+  color: #334155 !important; /* Contrast 10.3:1 on #fff */
 }
 
 html.light-teal .text-slate-500 {
-  color: #64748b !important;
+  color: #475569 !important; /* Upgraded from #64748b -> Contrast 7.5:1 (AAA) on #fff */
+}
+
+/* Dark Mode subtle readability boost: muted text & card border separation */
+html.dark .text-slate-500:not(input):not(textarea) {
+  color: #8b9bb4; /* Contrast 5.7:1 on #0f172a (up from 3.7:1) */
+}
+html.dark .border-slate-800 {
+  border-color: #243247;
 }
 
 /* ==========================================================================
@@ -676,10 +739,10 @@ html.light-teal button.bg-slate-900.text-slate-400.border-slate-800:hover {
 
 
 
-/* Blue Accents -> Primary Teal (#008a73) */
+/* Blue Accents -> Primary High-Contrast Teal (#007a65, WCAG 5.3:1 on #fff) */
 html.light-teal .text-blue-400,
 html.light-teal .text-blue-500 {
-  color: #008a73 !important;
+  color: #007a65 !important;
 }
 
 html.light-teal .text-indigo-400,
@@ -689,14 +752,14 @@ html.light-teal .text-indigo-300 {
 
 html.light-teal .bg-blue-600,
 html.light-teal .bg-blue-500 {
-  background-color: #008a73 !important;
+  background-color: #007a65 !important;
   color: #ffffff !important;
 }
 
 html.light-teal button.bg-blue-600:hover,
 html.light-teal .hover\:bg-blue-500:hover,
 html.light-teal .hover\:bg-blue-600:hover {
-  background-color: #0b7a67 !important;
+  background-color: #006654 !important;
 }
 
 /* Gradients from blue/indigo -> Teal/Mint gradient */
@@ -774,20 +837,164 @@ html.light-teal textarea:focus {
 html.light-teal .bg-blue-500\/10,
 html.light-teal .bg-blue-500\/20 {
   background-color: #e6f7f4 !important;
-  color: #008a73 !important;
+  color: #006654 !important;
   border-color: #99f6e4 !important;
 }
 
 html.light-teal .bg-emerald-500\/10,
+html.light-teal .bg-emerald-500\/15,
 html.light-teal .bg-emerald-500\/20,
 html.light-teal .bg-green-500\/10,
-html.light-teal .bg-green-500\/20 {
-  background-color: #d1fae5 !important;
+html.light-teal .bg-green-500\/15,
+html.light-teal .bg-green-500\/20,
+html.light-teal .bg-emerald-950,
+html.light-teal .bg-emerald-950\/80,
+html.light-teal .bg-emerald-950\/70,
+html.light-teal .bg-emerald-950\/60,
+html.light-teal .bg-emerald-950\/50,
+html.light-teal .bg-emerald-950\/35,
+html.light-teal .bg-emerald-950\/20 {
+  background-color: #dcfce7 !important;
   color: #065f46 !important;
-  border-color: #a7f3d0 !important;
+  border-color: #6ee7b7 !important;
+}
+
+/* ==========================================================================
+   FULL SEMANTIC COLOR CONTRAST MAP FOR LIGHT MODE (WCAG AA/AAA >= 5.1:1)
+   Fixes all 800+ pastel text & dark-tinted badge surfaces in Light Mode
+   ========================================================================== */
+
+/* 1. Emerald / Green semantic text -> Deep Emerald (#065f46, 7.4:1 on #fff) */
+html.light-teal .text-emerald-200,
+html.light-teal .text-emerald-300,
+html.light-teal .text-emerald-400,
+html.light-teal .text-green-200,
+html.light-teal .text-green-300,
+html.light-teal .text-green-400 {
+  color: #065f46 !important;
+}
+
+/* 2. Amber / Yellow semantic text & surfaces -> Deep Amber (#92400e, 7.2:1 on #fff) */
+html.light-teal .text-amber-100,
+html.light-teal .text-amber-200,
+html.light-teal .text-amber-300,
+html.light-teal .text-amber-400,
+html.light-teal .text-yellow-200,
+html.light-teal .text-yellow-300:not([class*="from-indigo"] *),
+html.light-teal .text-yellow-400 {
+  color: #92400e !important;
+}
+html.light-teal .bg-amber-500\/10,
+html.light-teal .bg-amber-500\/15,
+html.light-teal .bg-amber-500\/20,
+html.light-teal .bg-yellow-500\/10,
+html.light-teal .bg-yellow-500\/15,
+html.light-teal .bg-amber-950,
+html.light-teal .bg-amber-950\/80,
+html.light-teal .bg-amber-950\/70,
+html.light-teal .bg-amber-950\/60,
+html.light-teal .bg-amber-950\/40,
+html.light-teal .bg-amber-950\/30,
+html.light-teal .bg-amber-950\/20,
+html.light-teal .bg-yellow-950\/70 {
+  background-color: #fef3c7 !important;
+  color: #92400e !important;
+  border-color: #f59e0b !important;
+}
+
+/* 3. Red / Rose semantic text & surfaces -> Deep Crimson (#b91c1c / #9f1239, 6.5:1 on #fff) */
+html.light-teal .text-red-100,
+html.light-teal .text-red-200,
+html.light-teal .text-red-300,
+html.light-teal .text-red-400,
+html.light-teal .text-rose-100,
+html.light-teal .text-rose-200,
+html.light-teal .text-rose-300,
+html.light-teal .text-rose-400 {
+  color: #b91c1c !important;
+}
+html.light-teal .bg-red-500\/5,
+html.light-teal .bg-red-500\/10,
+html.light-teal .bg-red-500\/15,
+html.light-teal .bg-red-500\/20,
+html.light-teal .bg-rose-500\/5,
+html.light-teal .bg-rose-500\/10,
+html.light-teal .bg-rose-500\/15,
+html.light-teal .bg-rose-500\/20,
+html.light-teal .bg-rose-500\/30,
+html.light-teal .bg-red-950,
+html.light-teal .bg-red-950\/80,
+html.light-teal .bg-red-950\/60,
+html.light-teal .bg-red-950\/40,
+html.light-teal .bg-red-950\/30,
+html.light-teal .bg-rose-950\/40,
+html.light-teal .bg-rose-950\/30 {
+  background-color: #ffe4e6 !important;
+  color: #9f1239 !important;
+  border-color: #fb7185 !important;
+}
+
+/* 4. Purple / Violet / Pink semantic text & surfaces -> Deep Royal Violet (#5b21b6, 8.6:1 on #fff) */
+html.light-teal .text-purple-200,
+html.light-teal .text-purple-300,
+html.light-teal .text-purple-400,
+html.light-teal .text-violet-200,
+html.light-teal .text-violet-300,
+html.light-teal .text-violet-400,
+html.light-teal .text-pink-300,
+html.light-teal .text-pink-400 {
+  color: #5b21b6 !important;
+}
+html.light-teal .bg-purple-500\/10,
+html.light-teal .bg-purple-500\/15,
+html.light-teal .bg-purple-500\/20,
+html.light-teal .bg-violet-500\/10,
+html.light-teal .bg-violet-500\/15,
+html.light-teal .bg-purple-950,
+html.light-teal .bg-purple-950\/70,
+html.light-teal .bg-purple-950\/60,
+html.light-teal .bg-purple-950\/40,
+html.light-teal .bg-purple-950\/30,
+html.light-teal .bg-pink-950\/70 {
+  background-color: #f3e8ff !important;
+  color: #5b21b6 !important;
+  border-color: #c084fc !important;
+}
+
+/* 5. Sky / Cyan / Blue-light semantic text & surfaces -> Deep Ocean Blue (#0369a1, 6.3:1 on #fff) */
+html.light-teal .text-sky-200,
+html.light-teal .text-sky-300,
+html.light-teal .text-sky-400,
+html.light-teal .text-cyan-200,
+html.light-teal .text-cyan-300,
+html.light-teal .text-cyan-400,
+html.light-teal .text-blue-200:not(button.bg-blue-700 *):not(button.bg-blue-600 *),
+html.light-teal .text-blue-300:not(button.bg-blue-700 *):not(button.bg-blue-600 *) {
+  color: #0369a1 !important;
+}
+html.light-teal .bg-sky-500\/10,
+html.light-teal .bg-sky-500\/15,
+html.light-teal .bg-sky-500\/20,
+html.light-teal .bg-cyan-500\/10,
+html.light-teal .bg-cyan-500\/15,
+html.light-teal .bg-indigo-500\/10,
+html.light-teal .bg-indigo-500\/15,
+html.light-teal .bg-indigo-500\/20,
+html.light-teal .bg-sky-950,
+html.light-teal .bg-sky-950\/80,
+html.light-teal .bg-sky-950\/70,
+html.light-teal .bg-blue-950\/70,
+html.light-teal .bg-blue-950\/60,
+html.light-teal .bg-indigo-950\/30,
+html.light-teal .bg-indigo-950\/25,
+html.light-teal .bg-indigo-950\/20 {
+  background-color: #e0f2fe !important;
+  color: #0369a1 !important;
+  border-color: #7dd3fc !important;
 }
 
 /* Modal Backdrop Overlay stays translucent dark scrim */
+html.light-teal .fixed.inset-0.bg-slate-950\/85,
 html.light-teal .fixed.inset-0.bg-slate-950\/80,
 html.light-teal .fixed.inset-0.bg-slate-950\/70,
 html.light-teal .fixed.inset-0.bg-slate-900\/80,
@@ -797,13 +1004,15 @@ html.light-teal .fixed.inset-0[class*="bg-black"] {
 }
 
 /* Modal Content Container */
+html.light-teal .fixed.inset-0 > div.bg-slate-950,
+html.light-teal .fixed.inset-0 > div[class*="bg-slate-950"],
 html.light-teal .fixed.inset-0 > div.bg-slate-900,
 html.light-teal .fixed.inset-0 > div[class*="bg-slate-900"],
 html.light-teal .fixed.inset-0 .relative[class*="bg-slate-900"] {
   background-color: #ffffff !important;
-  border-color: #e2ede8 !important;
-  color: #1e293b !important;
-  box-shadow: 0 25px 50px -12px rgba(0, 138, 115, 0.2) !important;
+  border-color: #cfe2dc !important;
+  color: #0f172a !important;
+  box-shadow: 0 25px 50px -12px rgba(0, 138, 115, 0.22) !important;
 }
 
 /* Inner Mini Stats Cards & KPI Blocks */
