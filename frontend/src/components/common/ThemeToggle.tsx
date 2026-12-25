@@ -57,7 +57,7 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
       >
         <div
           className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 ${
-            isDarkMode ? 'bg-slate-950 border border-slate-700' : 'bg-[#008a73]'
+            isDarkMode ? 'bg-slate-950 border border-slate-700' : 'bg-[#007a65]'
           }`}
         >
           <span
@@ -105,7 +105,7 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
       {/* Mini switch indicator */}
       <span
         className={`ml-1 inline-block h-2 w-2 rounded-full transition-colors ${
-          isDarkMode ? 'bg-blue-500' : 'bg-[#008a73]'
+          isDarkMode ? 'bg-blue-500' : 'bg-[#007a65]'
         }`}
       />
     </button>

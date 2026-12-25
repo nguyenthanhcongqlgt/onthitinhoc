@@ -1363,7 +1363,7 @@ export const ExamRoom: React.FC = () => {
                   onClick={() => setPaletteFilter('ALL')}
                   className={`py-1.5 rounded-lg transition-all cursor-pointer ${
                     paletteFilter === 'ALL'
-                      ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                      ? 'bg-blue-600 text-white'
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                   }`}
                 >
@@ -2180,7 +2180,7 @@ export const ExamRoom: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-4 animate-in fade-in">
           <div className="w-full max-w-lg rounded-3xl border border-rose-200 bg-white p-6 sm:p-7 shadow-2xl text-slate-900 space-y-5 max-h-[90vh] flex flex-col">
             <div className="flex items-start gap-3 border-b border-slate-100 pb-4 shrink-0">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-700">
                 <AlertTriangle className="h-6 w-6" />
               </div>
               <div>
@@ -2286,7 +2286,7 @@ export const ExamRoom: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-4 animate-in fade-in">
           <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl text-slate-900 space-y-4">
             <div className="flex items-center gap-3 border-b border-slate-100 pb-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-600">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
                 <CheckCircle2 className="h-5 w-5" />
               </div>
               <div>
@@ -2358,7 +2358,7 @@ export const ExamRoom: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-4 animate-in fade-in">
           <div className="w-full max-w-lg rounded-3xl border border-slate-200 bg-white p-6 sm:p-7 shadow-2xl text-slate-900 space-y-5">
             <div className="flex items-center gap-3 border-b border-slate-100 pb-3.5">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-600 shadow-inner">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 shadow-inner">
                 <Sparkles className="h-6 w-6" />
               </div>
               <div>

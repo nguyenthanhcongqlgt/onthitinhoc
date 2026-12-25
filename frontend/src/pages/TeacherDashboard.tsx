@@ -1544,7 +1544,7 @@ export const TeacherDashboard: React.FC = () => {
                                     onClick={() => setAssigningExam(exam)}
                                     className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition-all shadow-sm ${
                                       exam.is_assigned
-                                        ? 'bg-emerald-600/90 text-white hover:bg-emerald-500 shadow-emerald-600/20'
+                                        ? 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-emerald-600/20'
                                         : 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white hover:from-blue-500 hover:to-indigo-500 shadow-blue-600/20'
                                     }`}
                                   >

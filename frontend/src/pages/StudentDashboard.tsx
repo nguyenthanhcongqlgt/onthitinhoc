@@ -601,7 +601,7 @@ export const StudentDashboard: React.FC = () => {
                       ) : isExpired && existingSession ? (
                         <button
                           onClick={() => handleStartExam(exam)}
-                          className="w-full flex items-center justify-center gap-2 rounded-xl bg-orange-600 py-2.5 px-4 text-xs font-bold text-white shadow-md shadow-orange-600/30 hover:bg-orange-500 transition-all"
+                          className="w-full flex items-center justify-center gap-2 rounded-xl bg-orange-600 py-2.5 px-4 text-xs font-bold text-white shadow-md shadow-orange-600/30 hover:bg-orange-700 transition-all"
                         >
                           <span>Tiếp tục nộp bài (đã hết giờ)</span>
                         </button>

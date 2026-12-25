@@ -498,7 +498,7 @@ export const PlaygroundModal: React.FC<PlaygroundModalProps> = ({
               onClick={() => handleLanguageChange('cpp')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold transition-all ${
                 activeLang === 'cpp'
-                  ? 'bg-sky-500 text-slate-950 shadow-md shadow-sky-500/20'
+                  ? 'bg-sky-600 text-white shadow-md shadow-sky-500/20'
                   : 'bg-slate-800/70 text-slate-400 hover:text-slate-200 hover:bg-slate-800'
               }`}
             >
@@ -510,7 +510,7 @@ export const PlaygroundModal: React.FC<PlaygroundModalProps> = ({
               onClick={() => handleLanguageChange('sql')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold transition-all ${
                 activeLang === 'sql'
-                  ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
+                  ? 'bg-emerald-600 text-white shadow-md shadow-emerald-500/20'
                   : 'bg-slate-800/70 text-slate-400 hover:text-slate-200 hover:bg-slate-800'
               }`}
             >
@@ -522,7 +522,7 @@ export const PlaygroundModal: React.FC<PlaygroundModalProps> = ({
               onClick={() => handleLanguageChange('html-css')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold transition-all ${
                 activeLang === 'html-css'
-                  ? 'bg-purple-500 text-white shadow-md shadow-purple-500/20'
+                  ? 'bg-purple-600 text-white shadow-md shadow-purple-500/20'
                   : 'bg-slate-800/70 text-slate-400 hover:text-slate-200 hover:bg-slate-800'
               }`}
             >

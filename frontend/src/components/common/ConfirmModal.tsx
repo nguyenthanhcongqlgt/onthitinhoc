@@ -45,7 +45,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
       <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl max-w-sm w-full animate-in slide-in-from-bottom-4 duration-300 overflow-hidden">
         {/* Header */}
         <div className="p-5 flex items-start gap-4">
-          <div className={`p-3 rounded-full shrink-0 ${isDestructive ? 'bg-red-500/20 text-red-500' : 'bg-blue-500/20 text-blue-500'}`}>
+          <div className={`p-3 rounded-full shrink-0 ${isDestructive ? 'bg-red-500/20 text-red-400' : 'bg-blue-500/20 text-blue-400'}`}>
             <AlertTriangle className="w-6 h-6" />
           </div>
           <div className="flex-1 pt-1">

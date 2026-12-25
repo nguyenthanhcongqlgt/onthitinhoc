@@ -204,7 +204,7 @@ export const QuestionCardPart1: React.FC<QuestionCardPart1Props> = React.memo(({
                   aria-label={isEliminated ? `Hủy gạch bỏ phương án ${option.display_label}` : `Gạch bỏ phương án ${option.display_label}`}
                   className={`px-2.5 rounded-2xl border transition-all cursor-pointer shrink-0 flex items-center justify-center ${
                     isEliminated
-                      ? 'border-red-300 dark:border-red-500/40 text-red-600 dark:text-red-400 bg-red-100 dark:bg-red-950/40 hover:bg-red-200 dark:hover:bg-red-900/50'
+                      ? 'border-red-300 dark:border-red-500/40 text-red-800 dark:text-red-400 bg-red-100 dark:bg-red-950/40 hover:bg-red-200 dark:hover:bg-red-900/50'
                       : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-400 hover:text-red-500 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-500/40'
                   }`}
                   title={isEliminated ? 'Hủy gạch bỏ (Chuột phải)' : 'Gạch bỏ đáp án sai (Chuột phải)'}

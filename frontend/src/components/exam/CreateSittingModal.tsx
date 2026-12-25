@@ -809,7 +809,7 @@ export function CreateSittingModal({
                           </div>
                           <div
                             className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
-                              isSelected ? 'border-emerald-400 bg-emerald-500 text-white' : 'border-slate-600'
+                              isSelected ? 'border-emerald-400 bg-emerald-600 text-white' : 'border-slate-600'
                             }`}
                           >
                             {isSelected && <CheckCircle2 className="h-3.5 w-3.5" />}

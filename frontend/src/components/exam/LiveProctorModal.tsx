@@ -424,7 +424,7 @@ export const LiveProctorModal: React.FC<Props> = ({ examId, onClose }) => {
                     <div
                       className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-bold text-xs ${
                         isLocked
-                          ? 'bg-red-500 text-white'
+                          ? 'bg-red-600 text-white'
                           : isDone
                           ? 'bg-emerald-600 text-white'
                           : 'bg-blue-600 text-white'
