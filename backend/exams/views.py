@@ -2635,6 +2635,79 @@ class ExamAwardConfigView(APIView):
         })
 
 
+def _build_excel_styles(openpyxl):
+    """Shared Times New Roman styles used by both Exam and Sitting Excel exports."""
+    header_font = openpyxl.styles.Font(name='Times New Roman', size=10, bold=True, color='FFFFFF')
+    header_fill = openpyxl.styles.PatternFill('solid', fgColor='1E3A8A')
+    title_font = openpyxl.styles.Font(name='Times New Roman', size=13, bold=True, color='1E3A8A')
+    body_font = openpyxl.styles.Font(name='Times New Roman', size=10, color='0F172A')
+    thin = openpyxl.styles.Side(style='thin', color='CBD5E1')
+    border = openpyxl.styles.Border(left=thin, right=thin, top=thin, bottom=thin)
+    center = openpyxl.styles.Alignment(horizontal='center', vertical='center', wrap_text=True)
+    left = openpyxl.styles.Alignment(horizontal='left', vertical='center', wrap_text=True)
+    return {
+        'header_font': header_font,
+        'header_fill': header_fill,
+        'title_font': title_font,
+        'body_font': body_font,
+        'border': border,
+        'center': center,
+        'left': left,
+    }
+
+
+def _grade_classification_vn(score: float, max_scale: float) -> str:
+    if max_scale <= 0:
+        max_scale = 20.0
+    if score >= 0.8 * max_scale:
+        return 'Xuất sắc'
+    if score >= 0.7 * max_scale:
+        return 'Giỏi'
+    if score >= 0.55 * max_scale:
+        return 'Khá'
+    if score >= 0.4 * max_scale:
+        return 'Trung bình'
+    return 'Chưa đạt'
+
+
+def _branch_cell_text_vn(br_data: dict) -> str:
+    st = br_data.get('status')
+    if st == 'NO_QUESTIONS':
+        return '—'
+    if st == 'NOT_SELECTED':
+        return 'Không chọn'
+    if st == 'SKIPPED':
+        return 'Không làm (0đ)'
+    return (
+        f"{br_data['score']:.2f} ({br_data['full_correct_questions']}/{br_data['total_questions']} câu, "
+        f"{br_data['correct_subitems']}/{br_data['total_subitems']} ý)"
+    )
+
+
+def _sitting_status_vn(status_code: str, is_locked: bool = False) -> str:
+    if is_locked or status_code == 'LOCKED_VIOLATION':
+        return 'Bị khóa vi phạm'
+    if status_code == 'SUBMITTED':
+        return 'Đã nộp'
+    if status_code == 'IN_PROGRESS':
+        return 'Đang làm bài'
+    return 'Chưa bắt đầu'
+
+
+def _autofit_excel_columns(ws, openpyxl, min_w: int = 10, max_w: int = 40, fixed_widths: dict = None):
+    if fixed_widths:
+        for col_i, w in fixed_widths.items():
+            ws.column_dimensions[openpyxl.utils.get_column_letter(col_i)].width = w
+        return
+    for col in ws.columns:
+        max_length = 0
+        col_letter = openpyxl.utils.get_column_letter(col[0].column)
+        for cell in col:
+            if cell.value is not None and cell.row != 1:
+                max_length = max(max_length, len(str(cell.value)))
+        ws.column_dimensions[col_letter].width = min(max(max_length + 3, min_w), max_w)
+
+
 class ExportExamExcelView(APIView):
     """
     Export Center Excel (.xlsx):
@@ -3506,72 +3579,277 @@ class ExamSittingViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['get'], url_path='export-excel')
     def export_excel(self, request, pk=None):
-        """Xuất Excel 3 sheet chuyên nghiệp cho toàn Ca thi tập trung"""
+        """
+        Xuất Excel chuẩn Liên trường & Bộ GD&ĐT cho Ca thi tập trung:
+        - mode=absent_only: DS thí sinh chưa nộp / đang làm / vắng thi
+        - mode=full (default): Gói 4 sheet đồng bộ với Báo cáo Đề kiểm tra:
+          1. Bang diem Tong hop (26 cột chuẩn, tách riêng Hạng cụm & Hạng trường)
+          2. Thong ke Truong & Lop
+          3. Phan tich Cau hoi
+          4. Thong ke theo Ma de
+        """
         import io
         import openpyxl
-        from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-        from openpyxl.utils import get_column_letter
         from django.http import HttpResponse
+        from assessment.models import ExamSession, StudentAnswer
+        from assessment.matrix_engine import ScoringMatrixEngine
+        from .access_policy import normalize_school_key
 
         sitting = self.get_object()
+        mode = (request.query_params.get('mode') or 'full').strip().lower()
         summary, results = self._build_sitting_results_payload(sitting, request.query_params, request.user)
 
-        wb = openpyxl.Workbook()
-        header_font = Font(bold=True, color='FFFFFF', size=11)
-        header_fill = PatternFill(start_color='1E3A8A', end_color='1E3A8A', fill_type='solid')
-        title_font = Font(bold=True, size=14, color='0F172A')
-        thin = Border(
-            left=Side(style='thin', color='CBD5E1'),
-            right=Side(style='thin', color='CBD5E1'),
-            top=Side(style='thin', color='CBD5E1'),
-            bottom=Side(style='thin', color='CBD5E1'),
+        styles = _build_excel_styles(openpyxl)
+        header_font = styles['header_font']
+        header_fill = styles['header_fill']
+        title_font = styles['title_font']
+        body_font = styles['body_font']
+        border = styles['border']
+        center = styles['center']
+        left = styles['left']
+
+        # Batch-load assignments & students (with province + enrolled_classrooms) to avoid N+1
+        assignments = list(
+            SittingAssignment.objects.filter(sitting=sitting)
+            .select_related('student', 'exam')
+            .prefetch_related('student__enrolled_classrooms')
         )
+        student_by_id = {a.student_id: a.student for a in assignments}
+        exam_ids = list({a.exam_id for a in assignments} | set(sitting.exams.values_list('id', flat=True)))
+        exams_list = list(
+            Exam.objects.filter(id__in=exam_ids).prefetch_related('questions__options')
+        )
+        exam_by_id = {e.id: e for e in exams_list}
+        exam_questions_map = {e.id: list(e.questions.all()) for e in exams_list}
 
-        # Sheet 1: Bang diem Ca thi
-        ws1 = wb.active
-        ws1.title = '1. Bang diem Ca thi'
-        ws1.merge_cells('A1:L1')
-        ws1['A1'] = f"BẢNG ĐIỂM CA THI TẬP TRUNG: {sitting.name} (MÃ: {sitting.room_code})"
-        ws1['A1'].font = title_font
-        ws1['A1'].alignment = Alignment(horizontal='center', vertical='center')
-
-        headers1 = [
-            'STT', 'SBD', 'Họ và tên', 'Trường', 'Lớp', 'Mã đề thi',
-            'Trạng thái', 'Điểm P.I', 'Điểm P.II', 'Tổng điểm', 'Hạng / Trường', 'Giải thưởng'
-        ]
-        for col, h in enumerate(headers1, start=1):
-            cell = ws1.cell(row=3, column=col, value=h)
-            cell.font = header_font
-            cell.fill = header_fill
-            cell.alignment = Alignment(horizontal='center', vertical='center')
-            cell.border = thin
-
-        for i, r in enumerate(results, start=1):
-            row_idx = 3 + i
-            rank_txt = f"#{r['rank_overall']} (#{r['rank_in_school']})" if r['rank_overall'] else '—'
-            vals = [
-                i, r['student_id_code'] or '—', r['student_name'], r['student_school'],
-                r['student_class'], r['exam_title'], r['status'],
-                r['part1_score'], r['part2_score'], r['total_score'],
-                rank_txt, r['award_label']
+        # ---- MODE: ABSENT / NOT SUBMITTED ONLY ----
+        if mode == 'absent_only':
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = 'DS Vang thi - Chua lam'
+            headers_abs = [
+                'STT', 'SBD / Mã HS', 'Họ và tên', 'Trường THPT',
+                'Lớp / Đội tuyển', 'Tài khoản', 'Mã đề thi', 'Trạng thái'
             ]
-            for col, v in enumerate(vals, start=1):
-                c = ws1.cell(row=row_idx, column=col, value=v)
-                c.border = thin
-                c.alignment = Alignment(horizontal='center' if col in (1, 2, 7, 8, 9, 10, 11, 12) else 'left')
+            ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers_abs))
+            c_title = ws.cell(
+                row=1, column=1,
+                value=f"DANH SÁCH THÍ SINH CHƯA NỘP / VẮNG THI - {sitting.name.upper()} (MÃ: {sitting.room_code})"
+            )
+            c_title.font = title_font
+            c_title.alignment = center
+            ws.row_dimensions[1].height = 26
 
-        for col, w in enumerate([6, 12, 24, 24, 12, 28, 16, 10, 10, 11, 14, 16], start=1):
-            ws1.column_dimensions[get_column_letter(col)].width = w
+            for col_i, h in enumerate(headers_abs, 1):
+                c = ws.cell(row=3, column=col_i, value=h)
+                c.font = header_font
+                c.fill = header_fill
+                c.alignment = center
+                c.border = border
+            ws.row_dimensions[3].height = 26
 
-        # Sheet 2: Doi sanh Truong & Lop
-        ws2 = wb.create_sheet('2. Doi sanh Truong & Lop')
-        headers2 = ['Hạng đoàn', 'Trường', 'Số TS', 'Điểm TB', 'Cao nhất', 'Nhất', 'Nhì', 'Ba', 'KK', 'Tổng giải', 'Tỷ lệ đạt giải (%)']
-        for col, h in enumerate(headers2, start=1):
-            cell = ws2.cell(row=1, column=col, value=h)
+            pending_rows = [
+                r for r in results
+                if r.get('status') in ('NOT_STARTED', 'IN_PROGRESS') and not r.get('is_locked')
+            ]
+            for idx, r in enumerate(pending_rows, start=1):
+                stu = student_by_id.get(r['student_id'])
+                st_label = 'Đang làm bài (chưa nộp)' if r.get('status') == 'IN_PROGRESS' else 'Chưa bắt đầu (Vắng)'
+                vals = [
+                    idx,
+                    r.get('student_id_code') or '',
+                    r.get('student_name') or '',
+                    r.get('student_school') or 'THPT Quất Lâm',
+                    r.get('student_class') or 'Chưa phân lớp',
+                    stu.username if stu else '',
+                    r.get('exam_title') or '',
+                    st_label,
+                ]
+                r_idx = 3 + idx
+                for col_i, v in enumerate(vals, 1):
+                    c = ws.cell(row=r_idx, column=col_i, value=v)
+                    c.font = body_font
+                    c.border = border
+                    c.alignment = left if col_i in (3, 4, 7) else center
+
+            ws.freeze_panes = 'D4'
+            ws.auto_filter.ref = f"A3:{openpyxl.utils.get_column_letter(len(headers_abs))}{3 + len(pending_rows)}"
+            _autofit_excel_columns(
+                ws, openpyxl,
+                fixed_widths={1: 7, 2: 15, 3: 26, 4: 28, 5: 18, 6: 18, 7: 30, 8: 24}
+            )
+            buf = io.BytesIO()
+            wb.save(buf)
+            buf.seek(0)
+            resp = HttpResponse(
+                buf.getvalue(),
+                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            )
+            resp['Content-Disposition'] = f'attachment; filename="ds_vang_thi_ca_thi_{sitting.room_code}.xlsx"'
+            return resp
+
+        # ---- MODE: FULL 4-SHEET PACKAGE ----
+        # Batch-load all sessions matching rows in `results` (zero N+1 queries)
+        session_ids = [r['session_id'] for r in results if r.get('session_id')]
+        sessions_by_id = {}
+        if session_ids:
+            for s in (
+                ExamSession.objects.filter(id__in=session_ids)
+                .select_related('student', 'exam')
+                .defer(
+                    'draft_answers', 'competency_scores', 'student__password', 'student__two_factor_secret',
+                    'exam__description', 'exam__part2_matrix_rules',
+                )
+                .prefetch_related('student__enrolled_classrooms', 'answers__question__options')
+            ):
+                sessions_by_id[s.id] = s
+
+        wb = openpyxl.Workbook()
+
+        # ---- SHEET 1: BANG DIEM TONG HOP (26 COLUMNS — SYNCED WITH EXAM EXPORT) ----
+        ws1 = wb.active
+        ws1.title = '1. Bang diem Tong hop'
+        headers1 = [
+            'STT', 'SBD / Mã HS', 'Họ và tên', 'Trường THPT', 'Tỉnh / TP', 'Lớp',
+            'Mã đề thi', 'Trạng thái',
+            'Điểm P1', 'Số câu đúng P1',
+            'Điểm P2 Chung', 'Điểm P2 CS', 'Điểm P2 ICT',
+            'Nhánh tính điểm', 'Điểm P2', 'Tổng điểm', 'Hạng cụm', 'Hạng trường',
+            'Giải thưởng HSG', 'Xếp loại', 'Kết luận tính điểm',
+            'Bắt đầu làm', 'Thời gian nộp', 'Thời lượng làm bài', 'Hình thức nộp', 'Vi phạm'
+        ]
+        ws1.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers1))
+        c_t1 = ws1.cell(
+            row=1, column=1,
+            value=f"BẢNG ĐIỂM TỔNG HỢP CA THI TẬP TRUNG - {sitting.name.upper()} (MÃ: {sitting.room_code})"
+        )
+        c_t1.font = title_font
+        c_t1.alignment = center
+        ws1.row_dimensions[1].height = 28
+
+        for col_i, h in enumerate(headers1, start=1):
+            cell = ws1.cell(row=3, column=col_i, value=h)
             cell.font = header_font
             cell.fill = header_fill
-            cell.alignment = Alignment(horizontal='center', vertical='center')
-            cell.border = thin
+            cell.alignment = center
+            cell.border = border
+        ws1.row_dimensions[3].height = 28
+
+        for idx, r in enumerate(results, start=1):
+            stu = student_by_id.get(r['student_id'])
+            ex = exam_by_id.get(r['exam_id'])
+            s = sessions_by_id.get(r.get('session_id')) if r.get('session_id') else None
+            ex_qs = exam_questions_map.get(r['exam_id'], [])
+            max_scale = (
+                float((ex.part1_total_points or 0) + (ex.part2_total_points or 0))
+                if ex else 20.0
+            ) or 20.0
+
+            province_val = (getattr(stu, 'province', '') or '') if stu else ''
+            sbd_val = r.get('student_id_code') or (stu.username if stu else '—')
+            status_vn = _sitting_status_vn(r.get('status', ''), bool(r.get('is_locked')))
+
+            if s is not None and r.get('total_score') is not None:
+                bd = ScoringMatrixEngine.compute_session_breakdown(s, exam_questions=ex_qs)
+                p1_d = bd['part1']
+                cm_d = bd['part2_common']
+                eff_br = bd['conclusion']['effective_branch']
+                eff_br_label = 'CS' if eff_br == 'CS' else ('ICT' if eff_br == 'ICT' else 'Chỉ Phần Chung')
+                p1_correct_txt = f"{p1_d['correct_questions']}/{p1_d['total_questions']}"
+                cm_txt = (
+                    f"{cm_d['score']:.2f} ({cm_d['full_correct_questions']}/{cm_d['total_questions']} câu, "
+                    f"{cm_d['correct_subitems']}/{cm_d['total_subitems']} ý)"
+                    if cm_d['total_questions'] > 0 else '—'
+                )
+                cs_txt = _branch_cell_text_vn(bd['part2_cs'])
+                ict_txt = _branch_cell_text_vn(bd['part2_ict'])
+                formula_txt = bd['conclusion']['formula_text']
+                grade_txt = _grade_classification_vn(float(r['total_score']), max_scale)
+                _, sub_label = s.get_resolved_submission_type()
+                dur_str = ExamSession.format_duration_vn(s.get_duration_spent_seconds())
+                start_str = s.start_time.strftime('%H:%M:%S %d/%m/%Y') if s.start_time else '-'
+                submit_str = s.submit_time.strftime('%H:%M:%S %d/%m/%Y') if s.submit_time else '-'
+                viol_val = s.violation_count
+                p1_val = float(s.part1_score)
+                p2_val = float(s.part2_score)
+                tot_val = float(s.total_score)
+            else:
+                eff_br_label = '—'
+                p1_correct_txt = '—'
+                cm_txt = '—'
+                cs_txt = '—'
+                ict_txt = '—'
+                formula_txt = '—'
+                grade_txt = '—'
+                sub_label = r.get('submission_type_display') or '-'
+                dur_str = r.get('duration_spent_display') or '-'
+                start_str = s.start_time.strftime('%H:%M:%S %d/%m/%Y') if (s and s.start_time) else '-'
+                submit_str = '-'
+                viol_val = r.get('violation_count') or 0
+                p1_val = None
+                p2_val = None
+                tot_val = None
+
+            row_vals = [
+                idx,
+                sbd_val,
+                r.get('student_name') or '',
+                r.get('student_school') or 'THPT Quất Lâm',
+                province_val,
+                r.get('student_class') or 'Chưa phân lớp',
+                r.get('exam_title') or '',
+                status_vn,
+                p1_val,
+                p1_correct_txt,
+                cm_txt,
+                cs_txt,
+                ict_txt,
+                eff_br_label,
+                p2_val,
+                tot_val,
+                r.get('rank_overall') if r.get('rank_overall') is not None else '',
+                r.get('rank_in_school') if r.get('rank_in_school') is not None else '',
+                r.get('award_label') or '—',
+                grade_txt,
+                formula_txt,
+                start_str,
+                submit_str,
+                dur_str,
+                sub_label or '-',
+                viol_val,
+            ]
+            row_idx = 3 + idx
+            for col_i, val in enumerate(row_vals, start=1):
+                c = ws1.cell(row=row_idx, column=col_i, value=val)
+                c.font = body_font
+                c.border = border
+                c.alignment = left if col_i in (3, 4, 5, 7, 21) else center
+                if col_i in (9, 15, 16) and val is not None:
+                    c.number_format = '0.00'
+
+        ws1.freeze_panes = 'D4'
+        ws1.auto_filter.ref = f"A3:{openpyxl.utils.get_column_letter(len(headers1))}{3 + len(results)}"
+        _autofit_excel_columns(ws1, openpyxl, min_w=10, max_w=40)
+
+        # ---- SHEET 2: THONG KE TRUONG & LOP ----
+        ws2 = wb.create_sheet('2. Thong ke Truong & Lop')
+        headers2 = [
+            'Hạng đoàn', 'Trường THPT', 'Số TS', 'Điểm TB', 'Cao nhất',
+            'Nhất', 'Nhì', 'Ba', 'KK', 'Tổng giải', 'Tỷ lệ đạt giải (%)'
+        ]
+        ws2.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers2))
+        c_t2 = ws2.cell(row=1, column=1, value='BẢNG ĐỐI SÁNH CHẤT LƯỢNG VÀ CƠ CẤU GIẢI THEO TRƯỜNG')
+        c_t2.font = title_font
+        c_t2.alignment = center
+        ws2.row_dimensions[1].height = 26
+
+        for col_i, h in enumerate(headers2, start=1):
+            cell = ws2.cell(row=3, column=col_i, value=h)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = center
+            cell.border = border
+        ws2.row_dimensions[3].height = 26
 
         for idx, sc in enumerate(summary['school_medal_tally'], start=1):
             vals = [
@@ -3579,36 +3857,133 @@ class ExamSittingViewSet(viewsets.ModelViewSet):
                 sc['first_count'], sc['second_count'], sc['third_count'], sc['honorable_count'],
                 sc['total_awards'], sc['award_rate']
             ]
-            for col, v in enumerate(vals, start=1):
-                c = ws2.cell(row=1 + idx, column=col, value=v)
-                c.border = thin
-                c.alignment = Alignment(horizontal='center' if col != 2 else 'left')
+            r_idx = 3 + idx
+            for col_i, v in enumerate(vals, start=1):
+                c = ws2.cell(row=r_idx, column=col_i, value=v)
+                c.font = body_font
+                c.border = border
+                c.alignment = left if col_i == 2 else center
+                if col_i in (4, 5) and v is not None:
+                    c.number_format = '0.00'
 
-        for col, w in enumerate([10, 28, 8, 10, 10, 8, 8, 8, 8, 10, 16], start=1):
-            ws2.column_dimensions[get_column_letter(col)].width = w
+        _autofit_excel_columns(
+            ws2, openpyxl,
+            fixed_widths={1: 11, 2: 34, 3: 10, 4: 12, 5: 12, 6: 9, 7: 9, 8: 9, 9: 9, 10: 12, 11: 18}
+        )
 
-        # Sheet 3: Thong ke theo Ma de
-        ws3 = wb.create_sheet('3. Thong ke theo Ma de')
-        headers3 = ['STT', 'Mã đề thi', 'Tổng phân', 'Đã nộp', 'Đang làm', 'Bị khóa', 'Điểm TB', 'Cao nhất', 'Thấp nhất']
-        for col, h in enumerate(headers3, start=1):
-            cell = ws3.cell(row=1, column=col, value=h)
+        # ---- SHEET 3: PHAN TICH CAU HOI ----
+        ws3 = wb.create_sheet('3. Phan tich Cau hoi')
+        headers3 = [
+            'Mã đề thi', 'Câu', 'Phần', 'Nhánh', 'Mức độ',
+            'Nội dung tóm tắt', 'Số lượt trả lời', 'Tỷ lệ đúng (%)'
+        ]
+        ws3.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers3))
+        c_t3 = ws3.cell(row=1, column=1, value='PHÂN TÍCH ĐỘ KHÓ & TỶ LỆ ĐÚNG TỪNG CÂU HỎI')
+        c_t3.font = title_font
+        c_t3.alignment = center
+        ws3.row_dimensions[1].height = 26
+
+        for col_i, h in enumerate(headers3, start=1):
+            cell = ws3.cell(row=3, column=col_i, value=h)
             cell.font = header_font
             cell.fill = header_fill
-            cell.alignment = Alignment(horizontal='center', vertical='center')
-            cell.border = thin
+            cell.alignment = center
+            cell.border = border
+        ws3.row_dimensions[3].height = 26
+
+        # Aggregate answers across completed sessions in filtered results (1 batch query)
+        completed_session_ids = [
+            r['session_id'] for r in results
+            if r.get('session_id') and r.get('total_score') is not None
+        ]
+        req_exam_id = (request.query_params.get('exam_id') or '').strip()
+        target_exams = [
+            e for e in exams_list
+            if not req_exam_id or req_exam_id == 'ALL' or str(e.id) == req_exam_id
+        ]
+        answers_by_q = {}
+        if completed_session_ids:
+            for a in StudentAnswer.objects.filter(session_id__in=completed_session_ids).only(
+                'question_id', 'is_correct', 'correct_subitems_count'
+            ):
+                answers_by_q.setdefault(a.question_id, []).append(a)
+
+        q_row_idx = 4
+        for ex in sorted(target_exams, key=lambda x: x.id):
+            qs_sorted = sorted(
+                exam_questions_map.get(ex.id, []),
+                key=lambda x: (0 if x.part_type == 'PART_I' else 1, x.order_index, x.id)
+            )
+            for q in qs_sorted:
+                q_ans = answers_by_q.get(q.id, [])
+                cnt = len(q_ans)
+                if q.part_type == 'PART_I':
+                    rate = round((sum(1 for a in q_ans if a.is_correct) / cnt) * 100, 1) if cnt else 0.0
+                else:
+                    rate = round((sum(a.correct_subitems_count for a in q_ans) / (cnt * 4)) * 100, 1) if cnt else 0.0
+                vals = [
+                    ex.title,
+                    q.order_index,
+                    q.part_type,
+                    q.branch,
+                    q.difficulty_level,
+                    (q.content or '').strip().replace('\n', ' ')[:120],
+                    cnt,
+                    rate,
+                ]
+                for col_i, v in enumerate(vals, start=1):
+                    c = ws3.cell(row=q_row_idx, column=col_i, value=v)
+                    c.font = body_font
+                    c.border = border
+                    c.alignment = left if col_i in (1, 6) else center
+                q_row_idx += 1
+
+        ws3.freeze_panes = 'C4'
+        if q_row_idx > 4:
+            ws3.auto_filter.ref = f"A3:{openpyxl.utils.get_column_letter(len(headers3))}{q_row_idx - 1}"
+        _autofit_excel_columns(
+            ws3, openpyxl,
+            fixed_widths={1: 30, 2: 8, 3: 11, 4: 11, 5: 11, 6: 52, 7: 16, 8: 15}
+        )
+
+        # ---- SHEET 4: THONG KE THEO MA DE ----
+        ws4 = wb.create_sheet('4. Thong ke theo Ma de')
+        headers4 = [
+            'STT', 'Mã đề thi', 'Tổng phân', 'Đã nộp', 'Đang làm',
+            'Bị khóa', 'Điểm TB', 'Cao nhất', 'Thấp nhất'
+        ]
+        ws4.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers4))
+        c_t4 = ws4.cell(row=1, column=1, value='THỐNG KÊ CÂN BẰNG PHÂN ĐỀ & KẾT QUẢ THEO MÃ ĐỀ')
+        c_t4.font = title_font
+        c_t4.alignment = center
+        ws4.row_dimensions[1].height = 26
+
+        for col_i, h in enumerate(headers4, start=1):
+            cell = ws4.cell(row=3, column=col_i, value=h)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = center
+            cell.border = border
+        ws4.row_dimensions[3].height = 26
 
         for idx, eb in enumerate(summary['exams_breakdown'], start=1):
             vals = [
                 idx, eb['exam_title'], eb['total_assigned'], eb['submitted'], eb['in_progress'],
                 eb['locked'], eb['average_score'], eb['highest_score'], eb['lowest_score']
             ]
-            for col, v in enumerate(vals, start=1):
-                c = ws3.cell(row=1 + idx, column=col, value=v)
-                c.border = thin
-                c.alignment = Alignment(horizontal='center' if col != 2 else 'left')
+            r_idx = 3 + idx
+            for col_i, v in enumerate(vals, start=1):
+                c = ws4.cell(row=r_idx, column=col_i, value=v)
+                c.font = body_font
+                c.border = border
+                c.alignment = left if col_i == 2 else center
+                if col_i in (7, 8, 9) and v is not None:
+                    c.number_format = '0.00'
 
-        for col, w in enumerate([6, 36, 12, 10, 10, 10, 10, 10, 10], start=1):
-            ws3.column_dimensions[get_column_letter(col)].width = w
+        _autofit_excel_columns(
+            ws4, openpyxl,
+            fixed_widths={1: 7, 2: 38, 3: 12, 4: 10, 5: 11, 6: 10, 7: 11, 8: 11, 9: 11}
+        )
 
         buf = io.BytesIO()
         wb.save(buf)

@@ -555,6 +555,7 @@ export const sittingsApi = {
       school?: string;
       class_name?: string;
       exam_id?: string | number;
+      mode?: 'full' | 'absent_only';
       pct_first?: number;
       pct_second?: number;
       pct_third?: number;

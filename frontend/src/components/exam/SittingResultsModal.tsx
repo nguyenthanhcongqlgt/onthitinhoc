@@ -28,6 +28,7 @@ import {
   Eye,
   Layers,
   AlertTriangle,
+  UserX,
 } from 'lucide-react';
 import {
   formatCountdownMMSS,
@@ -96,6 +97,7 @@ export const SittingResultsModal: React.FC<SittingResultsModalProps> = ({
   const [broadcastMsg, setBroadcastMsg] = useState('');
   const [isBroadcasting, setIsBroadcasting] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [isExportingAbsent, setIsExportingAbsent] = useState(false);
   const [isTogglingRelease, setIsTogglingRelease] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState<number | null>(null);
   const [extraTimeTarget, setExtraTimeTarget] = useState<SittingResultItem | null>(null);
@@ -330,6 +332,7 @@ export const SittingResultsModal: React.FC<SittingResultsModalProps> = ({
         school: schoolFilter !== 'ALL' ? schoolFilter : undefined,
         class_name: classFilter !== 'ALL' ? classFilter : undefined,
         exam_id: examFilter !== 'ALL' ? examFilter : undefined,
+        mode: 'full',
         pct_first: awardConfig.pct_first,
         pct_second: awardConfig.pct_second,
         pct_third: awardConfig.pct_third,
@@ -344,11 +347,36 @@ export const SittingResultsModal: React.FC<SittingResultsModalProps> = ({
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
-      toast.success('Đã xuất file Excel 3 sheet toàn Ca thi!');
+      toast.success('Đã xuất file Excel 4 sheet chuẩn toàn Ca thi!');
     } catch {
       toast.error('Không thể xuất file Excel ca thi.');
     } finally {
       setIsExporting(false);
+    }
+  };
+
+  const handleExportAbsentExcel = async () => {
+    setIsExportingAbsent(true);
+    try {
+      const blob = await sittingsApi.exportExcel(sitting.id, {
+        school: schoolFilter !== 'ALL' ? schoolFilter : undefined,
+        class_name: classFilter !== 'ALL' ? classFilter : undefined,
+        exam_id: examFilter !== 'ALL' ? examFilter : undefined,
+        mode: 'absent_only',
+      });
+      const url = window.URL.createObjectURL(new Blob([blob]));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `ds_vang_thi_ca_thi_${sitting.room_code}.xlsx`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success('Đã xuất danh sách thí sinh chưa nộp / vắng thi!');
+    } catch {
+      toast.error('Không thể xuất danh sách vắng thi ca thi.');
+    } finally {
+      setIsExportingAbsent(false);
     }
   };
 
@@ -476,7 +504,17 @@ export const SittingResultsModal: React.FC<SittingResultsModalProps> = ({
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3.5 py-2 text-xs font-bold text-white cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
-              {isExporting ? 'Đang xuất...' : 'Xuất Excel (3 sheet)'}
+              {isExporting ? 'Đang xuất...' : 'Xuất Excel (4 sheet)'}
+            </button>
+            <button
+              type="button"
+              onClick={handleExportAbsentExcel}
+              disabled={isExportingAbsent}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 disabled:opacity-50 px-3 py-2 text-xs font-bold text-amber-200 cursor-pointer"
+              title="Xuất danh sách thí sinh chưa nộp bài hoặc vắng thi"
+            >
+              <UserX className="h-3.5 w-3.5" />
+              {isExportingAbsent ? 'Đang xuất...' : 'DS Vắng thi'}
             </button>
             <button
               onClick={() => fetchResults(false)}
