@@ -1,4 +1,7 @@
+import logging
 from rest_framework import viewsets, permissions, status, generics
+
+logger = logging.getLogger(__name__)
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.shortcuts import get_object_or_404
@@ -830,7 +833,19 @@ class ImportDocxExamView(APIView):
             else:
                 parsed_data = DocxExamParser.parse_raw_text(raw_text)
         except Exception as e:
-            return Response({"detail": f"Lỗi đọc file: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
+            logger.exception(
+                "ImportDocxExamView failed for %s",
+                getattr(uploaded_file, 'name', 'raw_text'),
+            )
+            return Response(
+                {
+                    "detail": (
+                        f"Không thể đọc file đề thi. Vui lòng kiểm tra định dạng file Word/PDF "
+                        f"({type(e).__name__}: {str(e)})."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         if action == 'preview':
             return Response(parsed_data)

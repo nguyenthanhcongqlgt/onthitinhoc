@@ -1,12 +1,15 @@
 import os
 import re
 import uuid
+import logging
 import textwrap
 from typing import Dict, Any, List, Tuple, Optional
 from django.conf import settings
 import docx
 from docx.shared import RGBColor
 from .competency_classifier import infer_competency_category
+
+logger = logging.getLogger(__name__)
 
 class SmartCodeFormatter:
     """
@@ -579,6 +582,219 @@ class SmartCodeDetector:
 
 
 class DocxExamParser:
+    _FULLWIDTH_DIGITS = str.maketrans('０１２３４５６７８９', '0123456789')
+    _SUPERSCRIPT_CHARS = {
+        '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴',
+        '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
+        '+': '⁺', '-': '⁻', '−': '⁻', '=': '⁼', '(': '⁽', ')': '⁾',
+        'n': 'ⁿ', 'i': 'ⁱ',
+    }
+    _SUBSCRIPT_CHARS = {
+        '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄',
+        '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉',
+        '+': '₊', '-': '₋', '−': '₋', '=': '₌', '(': '₍', ')': '₎',
+        'a': 'ₐ', 'e': 'ₑ', 'h': 'ₕ', 'i': 'ᵢ', 'j': 'ⱼ', 'k': 'ₖ',
+        'l': 'ₗ', 'm': 'ₘ', 'n': 'ₙ', 'o': 'ₒ', 'p': 'ₚ', 'r': 'ᵣ',
+        's': 'ₛ', 't': 'ₜ', 'u': 'ᵤ', 'v': 'ᵥ', 'x': 'ₓ',
+    }
+    _SUPERSCRIPT_MAP = str.maketrans(_SUPERSCRIPT_CHARS)
+    _SUBSCRIPT_MAP = str.maketrans(_SUBSCRIPT_CHARS)
+    _MONOSPACE_FONT_HINTS = (
+        'consolas', 'courier', 'jetbrains', 'fira code', 'cascadia',
+        'menlo', 'monaco', 'source code', 'dejavu sans mono', 'lucida console',
+    )
+
+    @classmethod
+    def _safe_int(cls, value: Any) -> Optional[int]:
+        """
+        Safely parses an ASCII integer (also normalising fullwidth ０-９).
+        Never raises ValueError on Unicode superscripts/subscripts like '2²', '101₂', '①'.
+        """
+        if value is None:
+            return None
+        s = str(value).strip().translate(cls._FULLWIDTH_DIGITS)
+        if re.fullmatch(r'[0-9]+', s):
+            return int(s)
+        return None
+
+    @classmethod
+    def _safe_float(cls, value: Any) -> Optional[float]:
+        """
+        Safely parses an ASCII non-negative decimal number.
+        Never raises ValueError on Unicode superscripts/subscripts or stray dots.
+        """
+        if value is None:
+            return None
+        s = str(value).strip().translate(cls._FULLWIDTH_DIGITS)
+        if re.fullmatch(r'[0-9]+(?:\.[0-9]+)?', s):
+            return float(s)
+        return None
+
+    @classmethod
+    def _get_run_vert_align(cls, run) -> Optional[str]:
+        """
+        Detects Word run superscript/subscript formatting via python-docx font properties
+        or underlying XML <w:vertAlign w:val="superscript|subscript"/>.
+        """
+        try:
+            if run.font:
+                if run.font.superscript is True:
+                    return 'superscript'
+                if run.font.subscript is True:
+                    return 'subscript'
+            if hasattr(run, '_r'):
+                for child in run._r.iter():
+                    tag = child.tag.split('}')[-1] if '}' in child.tag else child.tag
+                    if tag == 'vertAlign':
+                        val = (
+                            child.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val')
+                            or child.get('val')
+                            or ''
+                        ).strip().lower()
+                        if val in ('superscript', 'subscript'):
+                            return val
+        except Exception:
+            pass
+        return None
+
+    @classmethod
+    def _is_monospace_run(cls, run) -> bool:
+        try:
+            fname = (run.font.name or '').lower() if run.font else ''
+            if fname and any(h in fname for h in cls._MONOSPACE_FONT_HINTS):
+                return True
+        except Exception:
+            pass
+        return False
+
+    @classmethod
+    def _format_script_run(cls, text: str, align: str, inside_latex: bool = False) -> str:
+        """
+        Converts a Word superscript/subscript run into Unicode superscript/subscript
+        characters when representable, or KaTeX $^{...}$ / $_{...}$ otherwise.
+        Never emits HTML <sup>/<sub> tags so MathFormula.tsx does not confuse them with HTML code.
+        """
+        if not text:
+            return text
+        m = re.match(r'^(\s*)(.*?)(\s*)$', text, re.S)
+        lead, core, trail = m.group(1), m.group(2), m.group(3)
+        if not core:
+            return text
+        if inside_latex:
+            op = '^' if align == 'superscript' else '_'
+            return f"{lead}{op}{{{core}}}{trail}"
+        if align == 'superscript':
+            if all(ch in cls._SUPERSCRIPT_CHARS for ch in core):
+                return f"{lead}{core.translate(cls._SUPERSCRIPT_MAP)}{trail}"
+            return f"{lead}$^{{{core}}}${trail}"
+        if align == 'subscript':
+            if all(ch in cls._SUBSCRIPT_CHARS for ch in core):
+                return f"{lead}{core.translate(cls._SUBSCRIPT_MAP)}{trail}"
+            return f"{lead}$_{{{core}}}${trail}"
+        return text
+
+    @classmethod
+    def _omml_to_text(cls, elem) -> str:
+        """
+        Extracts readable Unicode/LaTeX text from Word OMML equation nodes (<m:oMath>, <m:oMathPara>).
+        Supports superscripts (<m:sSup>), subscripts (<m:sSub>), combined (<m:sSubSup>),
+        fractions (<m:f>), radicals (<m:rad>), and plain math text (<m:t>).
+        """
+        def _local(node) -> str:
+            return node.tag.split('}')[-1] if '}' in node.tag else node.tag
+
+        def _walk(node) -> Tuple[str, bool]:
+            """Returns (rendered_text, needs_latex_wrap)."""
+            tag = _local(node)
+            if tag == 't':
+                return (node.text or ''), False
+            if tag in ('rPr', 'ctrlPr', 'sSupPr', 'sSubPr', 'sSubSupPr', 'fPr', 'radPr', 'oMathParaPr'):
+                return '', False
+            if tag == 'sSup':
+                base_txt, base_ltx = '', False
+                sup_txt, sup_ltx = '', False
+                for ch in node:
+                    ct = _local(ch)
+                    if ct == 'e':
+                        base_txt, base_ltx = _walk(ch)
+                    elif ct == 'sup':
+                        sup_txt, sup_ltx = _walk(ch)
+                if not base_ltx and not sup_ltx and sup_txt and all(c in cls._SUPERSCRIPT_CHARS for c in sup_txt):
+                    return f"{base_txt}{sup_txt.translate(cls._SUPERSCRIPT_MAP)}", False
+                return f"{base_txt}^{{{sup_txt}}}", True
+            if tag == 'sSub':
+                base_txt, base_ltx = '', False
+                sub_txt, sub_ltx = '', False
+                for ch in node:
+                    ct = _local(ch)
+                    if ct == 'e':
+                        base_txt, base_ltx = _walk(ch)
+                    elif ct == 'sub':
+                        sub_txt, sub_ltx = _walk(ch)
+                if not base_ltx and not sub_ltx and sub_txt and all(c in cls._SUBSCRIPT_CHARS for c in sub_txt):
+                    return f"{base_txt}{sub_txt.translate(cls._SUBSCRIPT_MAP)}", False
+                return f"{base_txt}_{{{sub_txt}}}", True
+            if tag == 'sSubSup':
+                base_txt, sub_txt, sup_txt = '', '', ''
+                base_ltx = sub_ltx = sup_ltx = False
+                for ch in node:
+                    ct = _local(ch)
+                    if ct == 'e':
+                        base_txt, base_ltx = _walk(ch)
+                    elif ct == 'sub':
+                        sub_txt, sub_ltx = _walk(ch)
+                    elif ct == 'sup':
+                        sup_txt, sup_ltx = _walk(ch)
+                if (
+                    not base_ltx and not sub_ltx and not sup_ltx
+                    and sub_txt and sup_txt
+                    and all(c in cls._SUBSCRIPT_CHARS for c in sub_txt)
+                    and all(c in cls._SUPERSCRIPT_CHARS for c in sup_txt)
+                ):
+                    return f"{base_txt}{sub_txt.translate(cls._SUBSCRIPT_MAP)}{sup_txt.translate(cls._SUPERSCRIPT_MAP)}", False
+                return f"{base_txt}_{{{sub_txt}}}^{{{sup_txt}}}", True
+            if tag == 'f':
+                num_txt, den_txt = '', ''
+                for ch in node:
+                    ct = _local(ch)
+                    if ct == 'num':
+                        num_txt, _ = _walk(ch)
+                    elif ct == 'den':
+                        den_txt, _ = _walk(ch)
+                return f"\\frac{{{num_txt}}}{{{den_txt}}}", True
+            if tag == 'rad':
+                deg_txt, base_txt = '', ''
+                for ch in node:
+                    ct = _local(ch)
+                    if ct == 'deg':
+                        deg_txt, _ = _walk(ch)
+                    elif ct == 'e':
+                        base_txt, _ = _walk(ch)
+                if deg_txt.strip():
+                    return f"\\sqrt[{deg_txt.strip()}]{{{base_txt}}}", True
+                return f"\\sqrt{{{base_txt}}}", True
+
+            parts = []
+            needs_ltx = False
+            for ch in node:
+                t, ltx = _walk(ch)
+                if t:
+                    parts.append(t)
+                if ltx:
+                    needs_ltx = True
+            return ''.join(parts), needs_ltx
+
+        try:
+            rendered, needs_ltx = _walk(elem)
+            rendered = rendered.strip()
+            if not rendered:
+                return ''
+            if needs_ltx:
+                return f"${rendered}$"
+            return rendered
+        except Exception:
+            return ''
+
     @staticmethod
     def is_run_red(run) -> bool:
         """
@@ -685,7 +901,8 @@ class DocxExamParser:
         except Exception:
             pass
 
-        for run in p.runs:
+        def _append_run(run):
+            nonlocal p_text, has_red_in_p
             r_text = run.text
 
             # Check for run-level images
@@ -694,15 +911,50 @@ class DocxExamParser:
                     if rid in image_mapping:
                         p_text += f"\n![Hình ảnh]({image_mapping[rid]})\n"
 
-            if not r_text: continue
+            if not r_text:
+                return
             # Convert tabs to 4 spaces, non-breaking space \xa0 to regular space
             r_text = r_text.replace('\t', '    ').replace('\xa0', ' ')
+
+            # Preserve Word superscript/subscript formatting (skip monospace code runs)
+            if not cls._is_monospace_run(run) and not p_text.lstrip().startswith('```'):
+                v_align = cls._get_run_vert_align(run)
+                if v_align:
+                    inside_latex = (p_text.count('$') % 2 == 1)
+                    r_text = cls._format_script_run(r_text, v_align, inside_latex=inside_latex)
 
             if cls.is_run_red(run):
                 has_red_in_p = True
                 p_text += f"[RED]{r_text}[/RED]"
             else:
                 p_text += r_text
+
+        has_omath = False
+        if hasattr(p, '_p'):
+            for ch in p._p:
+                ctag = ch.tag.split('}')[-1] if '}' in ch.tag else ch.tag
+                if ctag in ('oMath', 'oMathPara'):
+                    has_omath = True
+                    break
+
+        if has_omath and hasattr(p, '_p'):
+            from docx.text.run import Run as DocxRun
+            for ch in p._p:
+                ctag = ch.tag.split('}')[-1] if '}' in ch.tag else ch.tag
+                if ctag == 'r':
+                    _append_run(DocxRun(ch, p))
+                elif ctag in ('oMath', 'oMathPara'):
+                    math_txt = cls._omml_to_text(ch)
+                    if math_txt:
+                        p_text += math_txt
+                elif ctag in ('hyperlink', 'ins', 'smartTag', 'sdt'):
+                    for sub in ch.iter():
+                        stag = sub.tag.split('}')[-1] if '}' in sub.tag else sub.tag
+                        if stag == 'r':
+                            _append_run(DocxRun(sub, p))
+        else:
+            for run in p.runs:
+                _append_run(run)
 
         # Check if paragraph itself has drawing images outside runs
         if hasattr(p, '_p'):
@@ -911,14 +1163,28 @@ class DocxExamParser:
                         if t_line.strip():
                             raw_lines.append(t_line)
 
-        # Also extract table answer keys if any
-        table_keys = cls._extract_answer_tables(doc.tables)
+        # Also extract table answer keys if any (isolated so a malformed table never aborts import)
+        table_keys: Dict[str, Any] = {'part1_keys': {}, 'p2_branch_keys': {}}
+        table_key_warning: Optional[str] = None
+        try:
+            table_keys = cls._extract_answer_tables(doc.tables)
+        except Exception as tbl_err:
+            logger.warning("Failed to parse answer tables from docx: %s", tbl_err, exc_info=True)
+            table_key_warning = "Không đọc được bảng đáp án cuối đề – đáp án sẽ lấy theo đánh dấu (*) hoặc màu đỏ."
 
         full_text = "\n".join(raw_lines)
         parsed = cls.parse_raw_text(full_text)
+        if table_key_warning:
+            parsed.setdefault('warnings', []).append(table_key_warning)
 
         # Apply Table Answer Keys backfill if any answers were missing
-        cls._apply_table_answer_keys(parsed, table_keys)
+        try:
+            cls._apply_table_answer_keys(parsed, table_keys)
+        except Exception as apply_err:
+            logger.warning("Failed to apply table answer keys: %s", apply_err, exc_info=True)
+            parsed.setdefault('warnings', []).append(
+                "Không thể khớp bảng đáp án cuối đề – vui lòng kiểm tra lại đáp án đúng."
+            )
 
         # Provide raw_text for frontend text area sync
         parsed['raw_text'] = full_text
@@ -1047,9 +1313,11 @@ class DocxExamParser:
 
             for r in grid:
                 if len(r) < 2: continue
-                q_m = re.search(r'^(?:Câu\s*(?:hỏi\s*)?)?(\d+)[:\.]?$', r[0], re.IGNORECASE)
+                q_m = re.search(r'^(?:Câu\s*(?:hỏi\s*)?)?([0-9]+)[:\.]?$', r[0], re.IGNORECASE)
                 if q_m:
-                    q_num = int(q_m.group(1))
+                    q_num = cls._safe_int(q_m.group(1))
+                    if q_num is None:
+                        continue
                     tf_cells = {}
                     for c_idx in range(1, len(r)):
                         val = r[c_idx]
@@ -1068,9 +1336,9 @@ class DocxExamParser:
             for r in grid:
                 for c_idx, cell_text in enumerate(r):
                     if re.search(r'[a-d]\)\s*(?:Đúng|Sai|Dung|Đ|S)', cell_text, re.IGNORECASE):
-                        q_m = re.search(r'(\d+)', r[0]) if r else None
-                        if q_m:
-                            q_num = int(q_m.group(1))
+                        q_m = re.search(r'([0-9]+)', r[0]) if r else None
+                        q_num = cls._safe_int(q_m.group(1)) if q_m else None
+                        if q_num is not None:
                             sub_dict = {}
                             for line in cell_text.split('\n'):
                                 m = re.search(r'([a-d])\)\s*(Đúng|Sai|Dung|Đ|S)', line, re.IGNORECASE)
@@ -1085,17 +1353,18 @@ class DocxExamParser:
                 r1 = grid[r_idx]
                 r2 = grid[r_idx + 1]
 
-                cau_cells = [c for c in r1 if re.search(r'^(?:Câu\s*)?\d+$', c, re.IGNORECASE)]
+                cau_cells = [c for c in r1 if re.search(r'^(?:Câu\s*)?[0-9]+$', c, re.IGNORECASE)]
                 ans_cells = [c for c in r2 if re.search(r'^[A-D]$', c, re.IGNORECASE)]
 
                 if len(cau_cells) >= 1 and len(ans_cells) >= 1:
                     for c_idx in range(min(len(r1), len(r2))):
                         q_str = r1[c_idx]
                         a_str = r2[c_idx]
-                        qm = re.search(r'(\d+)', q_str)
+                        qm = re.search(r'([0-9]+)', q_str)
                         am = re.search(r'([A-Da-d])', a_str)
-                        if qm and am:
-                            p1_keys[int(qm.group(1))] = am.group(1).upper()
+                        q_num = cls._safe_int(qm.group(1)) if qm else None
+                        if q_num is not None and am:
+                            p1_keys[q_num] = am.group(1).upper()
                     r_idx += 2
                     continue
                 r_idx += 1
@@ -1107,17 +1376,18 @@ class DocxExamParser:
                 col2_ans = 0
                 for r in grid:
                     if c_idx < len(r) and c_idx + 1 < len(r):
-                        if re.search(r'^(?:Câu\s*)?\d+$', r[c_idx], re.IGNORECASE):
+                        if re.search(r'^(?:Câu\s*)?[0-9]+$', r[c_idx], re.IGNORECASE):
                             col1_nums += 1
                         if re.search(r'^[A-D]$', r[c_idx + 1], re.IGNORECASE):
                             col2_ans += 1
                 if col1_nums >= 2 and col2_ans >= 2:
                     for r in grid:
                         if c_idx < len(r) and c_idx + 1 < len(r):
-                            qm = re.search(r'(\d+)', r[c_idx])
+                            qm = re.search(r'([0-9]+)', r[c_idx])
                             am = re.search(r'([A-Da-d])', r[c_idx + 1])
-                            if qm and am:
-                                p1_keys[int(qm.group(1))] = am.group(1).upper()
+                            q_num = cls._safe_int(qm.group(1)) if qm else None
+                            if q_num is not None and am:
+                                p1_keys[q_num] = am.group(1).upper()
 
         return {
             'part1_keys': p1_keys,
@@ -1180,6 +1450,90 @@ class DocxExamParser:
                                 opt['is_correct'] = bool(sub_map[lbl])
 
     @classmethod
+    def _split_exam_body_and_footer(cls, text: str) -> Tuple[str, str]:
+        """
+        Safely separates the exam body from a trailing answer-key footer.
+        - Never splits inside an explanation block ([LOI_GIAI], [HUONG_DAN], Lời giải:...).
+        - Requires full-line structural headings so prose like 'Đáp án đúng:' never truncates the exam.
+        - Validates that the candidate footer does not still contain full exam question blocks.
+        """
+        raw_lines = text.splitlines(keepends=True)
+        if not raw_lines:
+            return text, ""
+
+        question_start_re = re.compile(r'^\s*(?:\[CAU\s*\d*\]|[Cc][âa]u\s+[0-9]+[:\.]|\[CAU\])', re.IGNORECASE)
+        explanation_start_re = re.compile(
+            r'^\s*(?:\[HUONG_DAN\]|\[GIAI_THICH\]|\[LOI_GIAI\]|Hướng\s*dẫn\s*giải\s*[:\.]|Lời\s*giải\s*[:\.])',
+            re.IGNORECASE,
+        )
+        explicit_het_re = re.compile(
+            r'^\s*(?:-{3,}\s*(?:HẾT|HET)\s*-{3,}|(?:HẾT|HET))\s*$',
+            re.IGNORECASE,
+        )
+        footer_heading_re = re.compile(
+            r'^\s*(?:'
+            r'(?:BẢNG\s+)?ĐÁP\s+ÁN(?:\s+(?:VÀ\s+THANG\s+ĐIỂM|VÀ\s+HƯỚNG\s+DẪN\s+CHẤM|CHI\s+TIẾT|THAM\s+KHẢO|PHẦN\s+[I12]+))?\s*[:\.]?'
+            r'|BẢNG\s+(?:ĐÁP\s+ÁN|TRẢ\s+LỜI)(?:\s+.*)?'
+            r'|HƯỚNG\s+DẪN\s+CHẤM(?:\s+VÀ\s+BIỂU\s+ĐIỂM|\s+CHI\s+TIẾT)?\s*[:\.]?'
+            r')\s*$',
+            re.IGNORECASE,
+        )
+        tabular_footer_re = re.compile(
+            r'^\s*(?:Câu\s*(?:hỏi)?[\t|]\s*(?:1|Ý\s*[a-d])|Câu[\t\s]+1[\t\s]+2[\t\s]+3\b)',
+            re.IGNORECASE,
+        )
+        # Indicators that a chunk still contains full exam questions (not just an answer key)
+        body_section_re = re.compile(r'(?m)^\s*(?:\[PHAN_I(?:I)?\]|PHẦN\s+(?:I|II|1|2)\b)', re.IGNORECASE)
+        body_expl_re = re.compile(r'(?m)^\s*(?:\[LOI_GIAI\]|\[HUONG_DAN\]|\[GIAI_THICH\])', re.IGNORECASE)
+        body_opt_re = re.compile(r'(?m)^\s*\*?[A-D]\*?[\.\:\)]\s+\S{2,}')
+
+        def _footer_contains_exam_questions(footer_str: str, is_explicit_het: bool) -> bool:
+            if is_explicit_het:
+                # Explicit ---HẾT--- is almost always end of exam; reject only if a new PHẦN + options follow
+                return bool(body_section_re.search(footer_str) and len(body_opt_re.findall(footer_str)) >= 4)
+            if body_expl_re.search(footer_str):
+                return True
+            if body_section_re.search(footer_str) and len(body_opt_re.findall(footer_str)) >= 2:
+                return True
+            # Reject if multiple full A./B./C./D. option lines appear after the candidate split
+            if len(body_opt_re.findall(footer_str)) >= 3:
+                return True
+            return False
+
+        in_explanation = False
+        seen_any_question = False
+
+        for idx, line in enumerate(raw_lines):
+            stripped = line.strip()
+            if not stripped:
+                continue
+
+            if question_start_re.match(stripped):
+                in_explanation = False
+                seen_any_question = True
+                continue
+
+            if explanation_start_re.match(stripped):
+                in_explanation = True
+                continue
+
+            is_het = bool(explicit_het_re.match(stripped))
+            is_heading = (
+                not in_explanation
+                and len(stripped) <= 90
+                and bool(footer_heading_re.match(stripped))
+                and not re.match(r'^Đáp\s+án\s+đúng\b', stripped, re.IGNORECASE)
+            )
+            is_tabular = (not in_explanation) and bool(tabular_footer_re.match(stripped))
+
+            if seen_any_question and (is_het or is_heading or is_tabular):
+                candidate_footer = "".join(raw_lines[idx:])
+                if not _footer_contains_exam_questions(candidate_footer, is_explicit_het=is_het):
+                    return "".join(raw_lines[:idx]), candidate_footer
+
+        return text, ""
+
+    @classmethod
     def parse_raw_text(cls, text: str) -> Dict[str, Any]:
         """
         Parses formatted exam text using Azota-compatible regex and state-machine tokenizer.
@@ -1191,48 +1545,31 @@ class DocxExamParser:
             'description': ''
         }
 
-        # 1. Separate Main Exam content from Footer (e.g. ---HẾT---, HƯỚNG DẪN CHẤM, Bảng đáp án...)
-        exam_body = text
-        footer_text = ""
+        # 1. Safely separate Main Exam content from trailing Answer Key Footer
+        exam_body, footer_text = cls._split_exam_body_and_footer(text)
 
-        het_pattern = re.compile(
-            r'(?:-{3,}\s*(?:HẾT|HET)\s*-{3,}'
-            r'|^\s*(?:-{3,}\s*)?(?:HẾT|HET)\s*(?:-{3,})?$'
-            r'|^\s*(?:BẢNG\s+)?ĐÁP\s+ÁN(?:\s+VÀ\s+THANG\s+ĐIỂM|\s+VÀ\s+HƯỚNG\s+DẪN\s+CHẤM|\s+CHI\s+TIẾT|\s+THAM\s+KHẢO)?\s*[:\.]?$'
-            r'|^\s*HƯỚNG\s+DẪN\s+(?:CHẤM|GIẢI)(?:\s+VÀ\s+BIỂU\s+ĐIỂM|\s+CHI\s+TIẾT)?\s*[:\.]?$'
-            r'|BẢNG\s+ĐÁP\s+ÁN'
-            r'|BẢNG\s+TRẢ\s+LỜI'
-            r')',
-            re.IGNORECASE | re.MULTILINE
-        )
-        het_match = het_pattern.search(text)
-        if het_match:
-            split_idx = het_match.start()
-            exam_body = text[:split_idx]
-            footer_text = text[split_idx:]
-        else:
-            # Fallback: check if an answer table starts near the bottom of text
-            tbl_start_m = re.search(
-                r'(\n\s*(?:(?:BẢNG\s+)?ĐÁP\s+ÁN|HƯỚNG\s+DẪN\s+CHẤM|Câu\s*(?:hỏi)?[\t|]\s*(?:1|Ý\s*[a-d])|Câu[\t\s]+1[\t\s]+2[\t\s]+3))',
-                text,
-                re.IGNORECASE
-            )
-            if tbl_start_m:
-                split_idx = tbl_start_m.start(1)
-                exam_body = text[:split_idx]
-                footer_text = text[split_idx:]
-
-        # Extract answer keys from Footer (Azota inline, Part I tabular pairs, Part II matrix table)
-        footer_p1_keys, footer_p2_keys = cls._parse_azota_footer_keys(footer_text)
+        # Extract answer keys from Footer (isolated so any bad token never aborts the whole import)
+        footer_p1_keys: Dict[int, str] = {}
+        footer_p2_keys: Dict[int, Dict[str, bool]] = {}
+        if footer_text and footer_text.strip():
+            try:
+                footer_p1_keys, footer_p2_keys = cls._parse_azota_footer_keys(footer_text)
+            except Exception as fk_err:
+                logger.warning("Failed to parse footer answer keys: %s", fk_err, exc_info=True)
+                warnings.append(
+                    "Không đọc được bảng đáp án cuối đề – đáp án sẽ lấy theo đánh dấu (*) hoặc màu đỏ."
+                )
 
         # 2. Parse Metadata Tags
         title_match = re.search(r'\[DE_THI\]\s*(.+)', exam_body, re.IGNORECASE)
         if title_match:
             exam_metadata['title'] = title_match.group(1).strip()
 
-        duration_match = re.search(r'\[THOI_GIAN\]\s*(\d+)', exam_body, re.IGNORECASE)
+        duration_match = re.search(r'\[THOI_GIAN\]\s*([0-9０-９]+)', exam_body, re.IGNORECASE)
         if duration_match:
-            exam_metadata['duration_minutes'] = int(duration_match.group(1).strip())
+            dur_val = cls._safe_int(duration_match.group(1))
+            if dur_val is not None:
+                exam_metadata['duration_minutes'] = dur_val
 
         matrix_match = re.search(r'\[MA_TRAN\]\s*([A-Za-z0-9_]+)', exam_body, re.IGNORECASE)
         if matrix_match:
@@ -1241,17 +1578,23 @@ class DocxExamParser:
         if not duration_match and exam_metadata.get('matrix_preset', '').upper().startswith('HSG'):
             exam_metadata['duration_minutes'] = 60
 
-        p1_total_match = re.search(r'\[(?:TONG_DIEM_P1|DIEM_P1|DIEM_PHAN_1)\]\s*([\d\.]+)', exam_body, re.IGNORECASE)
+        p1_total_match = re.search(r'\[(?:TONG_DIEM_P1|DIEM_P1|DIEM_PHAN_1)\]\s*([0-9０-９\.]+)', exam_body, re.IGNORECASE)
         if p1_total_match:
-            exam_metadata['part1_total_points'] = float(p1_total_match.group(1).strip())
+            v = cls._safe_float(p1_total_match.group(1))
+            if v is not None:
+                exam_metadata['part1_total_points'] = v
 
-        p2_total_match = re.search(r'\[(?:TONG_DIEM_P2|DIEM_P2|DIEM_PHAN_2)\]\s*([\d\.]+)', exam_body, re.IGNORECASE)
+        p2_total_match = re.search(r'\[(?:TONG_DIEM_P2|DIEM_P2|DIEM_PHAN_2)\]\s*([0-9０-９\.]+)', exam_body, re.IGNORECASE)
         if p2_total_match:
-            exam_metadata['part2_total_points'] = float(p2_total_match.group(1).strip())
+            v = cls._safe_float(p2_total_match.group(1))
+            if v is not None:
+                exam_metadata['part2_total_points'] = v
 
-        total_match = re.search(r'\[(?:TONG_DIEM|TONG_DIEM_DE)\]\s*([\d\.]+)', exam_body, re.IGNORECASE)
+        total_match = re.search(r'\[(?:TONG_DIEM|TONG_DIEM_DE)\]\s*([0-9０-９\.]+)', exam_body, re.IGNORECASE)
         if total_match:
-            exam_metadata['total_points'] = float(total_match.group(1).strip())
+            v = cls._safe_float(total_match.group(1))
+            if v is not None:
+                exam_metadata['total_points'] = v
         elif p1_total_match or p2_total_match:
             # L1: Dùng .get() tránh KeyError khi chỉ có Part 1 hoặc Part 2
             exam_metadata['total_points'] = round(exam_metadata.get('part1_total_points', 12.0) + exam_metadata.get('part2_total_points', 8.0), 2)
@@ -1485,6 +1828,44 @@ class DocxExamParser:
         p1_with_correct = {q['order_index'] for q in p1_questions if any(opt.get('is_correct') for opt in q.get('options', []))}
         warnings = [w for w in warnings if not any(f"Câu {q_idx} (Phần I) chưa đánh dấu" in w for q_idx in p1_with_correct)]
 
+        # Self-check: compare top-level question headers in raw exam_body vs parsed questions
+        # (prevents silent question loss if a formatting anomaly drops questions)
+        expected_q_nums: List[int] = []
+        in_exp_check = False
+        q_num_check_re = re.compile(r'^\s*(?:\[CAU\s*([0-9]+)\]|[Cc][âa]u\s+([0-9]+)[:\.])', re.IGNORECASE)
+        for raw_l in exam_body.split('\n'):
+            st = raw_l.strip()
+            if not st:
+                continue
+            qm_chk = q_num_check_re.match(st)
+            if qm_chk:
+                in_exp_check = False
+                n_val = cls._safe_int(qm_chk.group(1) or qm_chk.group(2))
+                if n_val is not None:
+                    expected_q_nums.append(n_val)
+                continue
+            if explanation_start_re.match(st):
+                in_exp_check = True
+                continue
+            if in_exp_check:
+                continue
+
+        if len(expected_q_nums) > len(parsed_questions):
+            parsed_raw_nums = [q.get('raw_number') for q in parsed_questions if q.get('raw_number') is not None]
+            remaining_counts: Dict[int, int] = {}
+            for pn in parsed_raw_nums:
+                remaining_counts[pn] = remaining_counts.get(pn, 0) + 1
+            missing_nums: List[int] = []
+            for en in expected_q_nums:
+                if remaining_counts.get(en, 0) > 0:
+                    remaining_counts[en] -= 1
+                else:
+                    missing_nums.append(en)
+            missing_hint = f" — kiểm tra lại Câu {', '.join(str(x) for x in missing_nums[:8])}" if missing_nums else ""
+            warnings.append(
+                f"Phát hiện {len(expected_q_nums)} câu trong văn bản nhưng chỉ đọc được {len(parsed_questions)} câu{missing_hint}."
+            )
+
         # Auto-detect matrix_preset and points if not explicitly defined
         p1_count = len(p1_questions)
         p2_eff = len(p2_common_questions) + max(len(p2_cs_questions), len(p2_ict_questions))
@@ -1598,9 +1979,9 @@ class DocxExamParser:
                 continue
             cells = split_cells(line)
             if len(cells) >= 5:
-                q_m = re.search(r'^(?:Câu\s*(?:hỏi\s*)?)?(\d+)[:\.]?$', cells[0], re.IGNORECASE)
-                if q_m and all(is_tf(c) for c in cells[1:5]):
-                    q_num = int(q_m.group(1))
+                q_m = re.search(r'^(?:Câu\s*(?:hỏi\s*)?)?([0-9]+)[:\.]?$', cells[0], re.IGNORECASE)
+                q_num = cls._safe_int(q_m.group(1)) if q_m else None
+                if q_num is not None and all(is_tf(c) for c in cells[1:5]):
                     sub_dict = {}
                     for c_idx in range(1, 5):
                         lbl = col_map.get(c_idx)
@@ -1613,26 +1994,27 @@ class DocxExamParser:
 
             # Check direct space/tab regex for Part II row e.g. 'Câu 1 S S S Đ'
             m_p2 = re.match(
-                r'^(?:Câu\s*(?:hỏi\s*)?)?(\d+)[:\.\s\t|]+([ĐS]|Đúng|Sai|True|False|T|F|\+|\-)[\s\t|]+([ĐS]|Đúng|Sai|True|False|T|F|\+|\-)[\s\t|]+([ĐS]|Đúng|Sai|True|False|T|F|\+|\-)[\s\t|]+([ĐS]|Đúng|Sai|True|False|T|F|\+|\-)',
+                r'^(?:Câu\s*(?:hỏi\s*)?)?([0-9]+)[:\.\s\t|]+([ĐS]|Đúng|Sai|True|False|T|F|\+|\-)[\s\t|]+([ĐS]|Đúng|Sai|True|False|T|F|\+|\-)[\s\t|]+([ĐS]|Đúng|Sai|True|False|T|F|\+|\-)[\s\t|]+([ĐS]|Đúng|Sai|True|False|T|F|\+|\-)',
                 line,
                 re.IGNORECASE
             )
             if m_p2:
-                q_num = int(m_p2.group(1))
-                p2_keys[q_num] = {
-                    'a': to_bool(m_p2.group(2)),
-                    'b': to_bool(m_p2.group(3)),
-                    'c': to_bool(m_p2.group(4)),
-                    'd': to_bool(m_p2.group(5)),
-                }
+                q_num = cls._safe_int(m_p2.group(1))
+                if q_num is not None:
+                    p2_keys[q_num] = {
+                        'a': to_bool(m_p2.group(2)),
+                        'b': to_bool(m_p2.group(3)),
+                        'c': to_bool(m_p2.group(4)),
+                        'd': to_bool(m_p2.group(5)),
+                    }
                 continue
 
             # 2. Existing Part II inline format: e.g. Câu 4: a)Đ b)S c)S d)Đ or Câu 4: a)Dung b)Sai
-            q_match = re.search(r'Câu\s*(\d+)\s*:', line, re.IGNORECASE)
+            q_match = re.search(r'Câu\s*([0-9]+)\s*:', line, re.IGNORECASE)
             if q_match:
-                q_num = int(q_match.group(1))
+                q_num = cls._safe_int(q_match.group(1))
                 sub_matches = list(re.finditer(r'([a-d])\s*[\)\.\:]\s*(Đ|S|Đúng|Sai|Dung|True|False)', line, re.IGNORECASE))
-                if sub_matches:
+                if q_num is not None and sub_matches:
                     sub_dict = {}
                     for sm in sub_matches:
                         lbl = sm.group(1).lower()
@@ -1657,7 +2039,8 @@ class DocxExamParser:
             if len(cells1) <= 2 or len(cells2) <= 2:
                 tokens1 = line1.split()
                 tokens2 = line2.split()
-                nums1 = [int(t) for t in tokens1 if t.isdigit()]
+                # Safe ASCII integer check — never crashes on '2²', '101₂', '①', etc.
+                nums1 = [n for t in tokens1 for n in (cls._safe_int(t),) if n is not None]
                 lets2 = [t.upper() for t in tokens2 if re.match(r'^[A-Da-d]$', t)]
                 if len(nums1) >= 3 and len(nums1) == len(lets2):
                     for q_num, ans in zip(nums1, lets2):
@@ -1665,15 +2048,16 @@ class DocxExamParser:
                     i += 2
                     continue
 
-            has_num = sum(1 for c in cells1 if re.search(r'^(?:Câu\s*)?\d+$', c, re.IGNORECASE))
+            has_num = sum(1 for c in cells1 if re.search(r'^(?:Câu\s*)?[0-9]+$', c, re.IGNORECASE))
             has_ans = sum(1 for c in cells2 if re.search(r'^[A-D]$', c, re.IGNORECASE))
 
             if has_num >= 1 and has_ans >= 1:
                 for c1, c2 in zip(cells1, cells2):
-                    m1 = re.search(r'(\d+)', c1)
+                    m1 = re.search(r'([0-9]+)', c1)
                     m2 = re.search(r'([A-Da-d])', c2)
-                    if m1 and m2:
-                        p1_keys[int(m1.group(1))] = m2.group(1).upper()
+                    q_num = cls._safe_int(m1.group(1)) if m1 else None
+                    if q_num is not None and m2:
+                        p1_keys[q_num] = m2.group(1).upper()
                 i += 2
                 continue
 
@@ -1684,10 +2068,11 @@ class DocxExamParser:
             parts = [c.strip() for c in re.split(r'[\t|]|\s{2,}', line) if c.strip()]
             if len(parts) >= 2:
                 for idx in range(0, len(parts) - 1, 2):
-                    m1 = re.match(r'^(?:Câu\s*)?(\d+)$', parts[idx], re.IGNORECASE)
+                    m1 = re.match(r'^(?:Câu\s*)?([0-9]+)$', parts[idx], re.IGNORECASE)
                     m2 = re.match(r'^([A-Da-d])$', parts[idx+1], re.IGNORECASE)
-                    if m1 and m2:
-                        p1_keys[int(m1.group(1))] = m2.group(1).upper()
+                    q_num = cls._safe_int(m1.group(1)) if m1 else None
+                    if q_num is not None and m2:
+                        p1_keys[q_num] = m2.group(1).upper()
 
         # 5. Part I Existing Inline matches (e.g. 1A 2B 3C or 1.A 2.B)
         for line in lines:
@@ -1695,13 +2080,13 @@ class DocxExamParser:
             if re.search(r'[a-d]\s*[\)\.\:]\s*(?:Đ|S|Đúng|Sai|Dung|True|False)', line, re.IGNORECASE):
                 continue
             p1_matches = re.finditer(
-                r'(?:^|(?<=\s)|(?<=\b))(\d+)\s*[\.\:\-]?\s*([A-D])\b(?!\s*[\)\.\:]\s*(?:Đ|S|Đúng|Sai))',
+                r'(?:^|(?<=\s)|(?<=\b))([0-9]+)\s*[\.\:\-]?\s*([A-D])\b(?!\s*[\)\.\:]\s*(?:Đ|S|Đúng|Sai))',
                 line,
                 re.IGNORECASE
             )
             for m in p1_matches:
-                q_num = int(m.group(1))
-                if q_num not in p1_keys:
+                q_num = cls._safe_int(m.group(1))
+                if q_num is not None and q_num not in p1_keys:
                     p1_keys[q_num] = m.group(2).upper()
 
         return p1_keys, p2_keys
@@ -1753,9 +2138,9 @@ class DocxExamParser:
         # Check for original question number in first line of block: e.g. "Câu 1:", "Câu 25.", "[CAU 1]"
         raw_number = None
         if block:
-            m_num = re.search(r'^\s*(?:\[CAU\s*(\d+)\]|[Cc][âa]u\s*(\d+)[:\.])', block[0], re.IGNORECASE)
+            m_num = re.search(r'^\s*(?:\[CAU\s*([0-9０-９]+)\]|[Cc][âa]u\s*([0-9０-９]+)[:\.])', block[0], re.IGNORECASE)
             if m_num:
-                raw_number = int(m_num.group(1) or m_num.group(2))
+                raw_number = cls._safe_int(m_num.group(1) or m_num.group(2))
 
         # Metadata tags: Competency, Difficulty & Point
         competency_category = 'PROG_BASIC'
@@ -1914,6 +2299,21 @@ class DocxExamParser:
                 raw_prompt_text = main_block_text.strip()
 
             has_correct = any(opt['is_correct'] for opt in options)
+            # Step 5 fallback: if no (*) or red mark exists, infer answer from explanation ("Đáp án đúng: A" / "Chọn B.")
+            if not has_correct and options and explanation:
+                sol_m = re.search(
+                    r'(?:Đáp\s*án\s*(?:đúng)?\s*[:\.]\s*(?:\n\s*)?|Chọn(?:\s*đáp\s*án)?\s*[:\.]?\s*)\*?([A-D])\*?(?=\s|$|[\.\:\)\,;])',
+                    explanation,
+                    re.IGNORECASE,
+                )
+                if sol_m:
+                    inferred_lbl = sol_m.group(1).upper()
+                    for opt in options:
+                        if opt['label'].upper() == inferred_lbl:
+                            opt['is_correct'] = True
+                            has_correct = True
+                            break
+
             if not has_correct and options:
                 warnings.append(f"Câu {order_index} (Phần I) chưa đánh dấu đáp án đúng (* hoặc màu đỏ).")
                 # Do NOT auto-set options[0] as correct. Let teacher explicitly choose or leave unassigned.
@@ -1971,6 +2371,26 @@ class DocxExamParser:
                     })
             else:
                 raw_prompt_text = main_block_text.strip()
+
+            # Step 5 fallback for Part II: if no inline true option marked, infer a/b/c/d True/False from explanation
+            if options and explanation and not any(opt['is_correct'] for opt in options):
+                p2_sol_matches = list(
+                    re.finditer(
+                        r'(?:^|[\s,;\|])([a-d])\s*[\)\.\:\-]\s*(Đúng|Sai|Dung|Đ|S|True|False)\b',
+                        explanation,
+                        re.IGNORECASE | re.MULTILINE,
+                    )
+                )
+                inferred_p2: Dict[str, bool] = {}
+                for pm in p2_sol_matches:
+                    lbl = pm.group(1).lower()
+                    if lbl not in inferred_p2:
+                        inferred_p2[lbl] = bool(re.match(r'^(?:Đ|Đúng|Dung|True)$', pm.group(2).strip(), re.IGNORECASE))
+                if len(inferred_p2) >= 2:
+                    for opt in options:
+                        lbl = opt['label'].lower()
+                        if lbl in inferred_p2:
+                            opt['is_correct'] = inferred_p2[lbl]
 
             if len(options) < 4:
                 warnings.append(f"Câu {order_index} Phần II ({branch}) có {len(options)}/4 ý.")
